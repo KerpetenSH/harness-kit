@@ -20,6 +20,10 @@ import type { PipedProcess, ProcessOutcome, ProcessResult, ProcessSettings } fro
  * for a program that closes its output and goes on running, and for one that has exited while a program it started
  * keeps the output or the error output open. `stream` kills the program too when `take` returns `false` or throws.
  *
+ * A program gets no input unless its caller gives one: `input` is written to the program's standard input, which is
+ * then closed. A program that ends without reading its input is no error. So a text of any length reaches a program
+ * without being one of its arguments.
+ *
  * The kill reaches the started program only. A program that one started in turn is not killed: the method stops
  * waiting for it and returns, and that program goes on until it ends by itself.
  */
@@ -40,10 +44,12 @@ export abstract class ProcessCapability extends CapabilityBase {
   /**
    * Runs the program to its end and gives its exit code, its whole output and its error output. A program that does
    * not finish within `timeoutMs`, `MAX_RUN_MS` unless given, is killed, and `collect` throws a `ProcessTimeoutError`.
+   * `input`, when given, is what the program reads from its standard input.
    */
   protected async collect(
     args: readonly string[],
     timeoutMs: number = ProcessCapability.MAX_RUN_MS,
+    input?: Uint8Array,
   ): Promise<ProcessResult> {
     ProcessCapability.checkLimit(timeoutMs);
 
@@ -51,7 +57,7 @@ export abstract class ProcessCapability extends CapabilityBase {
     const chunks: Uint8Array[] = [];
 
     const outcome = await this.finish(
-      this.spawn(settings, args),
+      this.spawn(settings, args, input),
       (chunk) => {
         chunks.push(chunk);
 
@@ -70,18 +76,20 @@ export abstract class ProcessCapability extends CapabilityBase {
   /**
    * Runs the program and gives `take` its output chunk by chunk; `take` returns `false` to stop it. The outcome says
    * how it went: the program exited, was stopped by `take`, was killed after `timeoutMs`, or could not be started.
+   * `input`, when given, is what the program reads from its standard input.
    */
   protected async stream(
     args: readonly string[],
     take: (chunk: Uint8Array) => boolean,
     timeoutMs: number,
+    input?: Uint8Array,
   ): Promise<ProcessOutcome> {
     ProcessCapability.checkLimit(timeoutMs);
 
     let proc: PipedProcess;
 
     try {
-      proc = this.spawn(this.processSettings(), args);
+      proc = this.spawn(this.processSettings(), args, input);
     } catch (error) {
       const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
 
@@ -166,13 +174,13 @@ export abstract class ProcessCapability extends CapabilityBase {
     return text + decoder.decode();
   }
 
-  private spawn(settings: ProcessSettings, args: readonly string[]): PipedProcess {
+  private spawn(settings: ProcessSettings, args: readonly string[], input?: Uint8Array): PipedProcess {
     const { command, fixedArgs, cwd, env } = settings;
 
     return Bun.spawn([command, ...fixedArgs, ...args], {
       cwd,
       ...(env === "inherit" ? {} : { env: { ...env } }),
-      stdin: "ignore",
+      stdin: input ?? "ignore",
       stdout: "pipe",
       stderr: "pipe",
     });
