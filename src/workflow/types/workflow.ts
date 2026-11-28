@@ -38,7 +38,11 @@ export type PartOutput<Part> =
 /** The state a flow step or a workflow takes: the parameter type of its `execute`. */
 export type NeedsOf<Part> = PartInstance<Part> extends { execute(state: infer State): unknown } ? State : never;
 
-/** The fields a flow step adds: the return type of its `execute`, without an early end. A workflow adds its result. */
+/**
+ * The fields a flow step adds: the return type of its `execute`, without an early end. A workflow adds its result.
+ * Either is a plain object: the state keeps no getter or method of a class, and a workflow that runs refuses an
+ * instance of one.
+ */
 export type AddsOf<Part> = Exclude<PartOutput<Part>, WorkflowEnd<unknown>>;
 
 export type EndOf<Part> = Extract<PartOutput<Part>, WorkflowEnd<unknown>>;
@@ -65,6 +69,14 @@ export interface NoStepAdds<Missing> {
   readonly noStepAdds: Missing;
 }
 
+/**
+ * The step list has the type of an array, which names neither the flow steps nor their order, so the chain cannot be
+ * checked. Keep the tuple type: write the list in the decorator, or declare it elsewhere with `as const`.
+ */
+export interface StepsNeedTupleType<Steps> {
+  readonly stepsNeedTupleType: Steps;
+}
+
 export type EndCheck<Part, Result> = [EndOf<Part>] extends [WorkflowEnd<Result>]
   ? unknown
   : FlowStepEndsWithOtherResult<Part>;
@@ -83,7 +95,11 @@ export type Link<Part, State, Result> = [State] extends [NeedsOf<Part>]
     : FlowStepAddsTwice<Part, KeysOf<State> & KeysOf<AddsOf<Part>>>
   : FlowStepNeedsMore<Part, Exclude<keyof NeedsOf<Part>, keyof State>>;
 
-/** `unknown` when the flow steps run in a valid order from `State` to `Final`, otherwise the first marker type. */
+/**
+ * `unknown` when the flow steps run in a valid order from `State` to `Final`, otherwise the first marker type. `Parts`
+ * is a tuple: a list whose type is an array, or a tuple that ends in a rest of unknown length, gives
+ * `StepsNeedTupleType`.
+ */
 export type Chain<Parts extends readonly unknown[], State, Final, Result> = Parts extends readonly [
   infer Head,
   ...infer Rest,
@@ -91,6 +107,8 @@ export type Chain<Parts extends readonly unknown[], State, Final, Result> = Part
   ? unknown extends Link<Head, State, Result>
     ? Chain<Rest, State & AddsOf<Head>, Final, Result>
     : Link<Head, State, Result>
-  : [State] extends [Final]
-    ? unknown
-    : NoStepAdds<Exclude<keyof Final, keyof State>>;
+  : number extends Parts["length"]
+    ? StepsNeedTupleType<Parts>
+    : [State] extends [Final]
+      ? unknown
+      : NoStepAdds<Exclude<keyof Final, keyof State>>;

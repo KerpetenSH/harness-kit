@@ -169,12 +169,14 @@ function scanSource(text: string): SourceScan {
 
     if (c === "/" && d === "/") {
       found.push(i);
+      condition = afterConditionWord;
       i = lineEnd(text, i);
     } else if (c === "/" && d === "*") {
       if (!isDocComment(text, i)) found.push(i);
 
       const end = text.indexOf("*/", i + 2);
 
+      condition = afterConditionWord;
       i = end < 0 ? n : end + 2;
     } else if (c === "/") {
       const end = regexAllowed ? regexEnd(text, i + 1) : undefined;

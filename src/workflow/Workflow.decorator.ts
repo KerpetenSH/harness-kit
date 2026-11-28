@@ -9,8 +9,10 @@ const SPECS = new ClassMetadata<WorkflowSpec>("Workflow");
 /**
  * Marks a workflow class, registers it as a container component named `workflow:<name>` and checks its flow steps at
  * compile time: each flow step must find the fields it takes, no flow step may add a field that is already there, the flow steps
- * must reach the workflow's final state and an early end must carry the workflow's result. With a `command` the
- * workflow is a command a CLI can list; a flag of its `oneOf` group that has the name of one of its options throws.
+ * must reach the workflow's final state and an early end must carry the workflow's result. The check reads the tuple
+ * type of `steps`, so a list written in the decorator or declared with `as const` passes it and a list whose type is
+ * an array is refused. With a `command` the workflow is a command a CLI can list; a flag of its `oneOf` group that has
+ * the name of one of its options throws.
  */
 export function Workflow<const Parts extends readonly PartClass[]>(spec: WorkflowSpec<Parts>) {
   const { command } = spec;

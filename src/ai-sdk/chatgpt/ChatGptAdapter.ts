@@ -26,8 +26,9 @@ import type {
  * usage does not accept, sends the system text as a developer message and puts the function tools in one
  * namespace. The output schema is sent without strict mode, which refuses a schema that has an optional field.
  *
- * The first plan usage refusal or token failure stops the adapter: every later request of every model it made
- * throws the same error without reaching the network, and `failure` holds it.
+ * The first plan usage refusal or token failure stops the adapter, whether it answers a model request or the model
+ * list: every later request of every model it made and every later model list throws the same error without reaching
+ * the network, and `failure` holds it.
  */
 export class ChatGptAdapter extends ProviderAdapter {
   public static readonly DEFAULT_NAMESPACE: ToolNamespace = {
@@ -65,7 +66,9 @@ export class ChatGptAdapter extends ProviderAdapter {
 
   /**
    * Lists the models of the signed-in account that are meant for display, in the order the API gives them. The
-   * request and its body fail after `modelListTimeoutMs` (30 s unless set), also when the caller gives no signal.
+   * request and its body fail after `modelListTimeoutMs` (30 s unless set), also when the caller gives no signal. A
+   * plan usage refusal of this request stops the adapter as one of a model request does; any other HTTP error fails
+   * this call only.
    */
   public async listModels(signal?: AbortSignal): Promise<readonly ChatGptModel[]> {
     const timeout = AbortSignal.timeout(this.modelListTimeoutMs);
@@ -150,9 +153,11 @@ export class ChatGptAdapter extends ProviderAdapter {
     });
 
     if (!response.ok) {
-      const error = ChatGptError.from({ statusCode: response.status, responseBody: await response.text() });
+      const refusal = ChatGptError.from({ statusCode: response.status, responseBody: await response.text() });
 
-      throw error ?? new Error(`the model list request failed (HTTP ${response.status})`);
+      if (refusal === undefined) throw new Error(`the model list request failed (HTTP ${response.status})`);
+
+      throw this.stop(refusal);
     }
 
     const body = (await response.json()) as ModelListBody;

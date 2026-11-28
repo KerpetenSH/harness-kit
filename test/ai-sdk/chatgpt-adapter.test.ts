@@ -391,6 +391,60 @@ describe("ChatGptAdapter", () => {
     }
   });
 
+  test("a plan refusal of the model list stops the adapter and no later request goes out, another HTTP error does not", async () => {
+    const paths: string[] = [];
+
+    const refusing = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        const { pathname } = new URL(request.url);
+
+        paths.push(pathname);
+
+        return pathname.startsWith("/refused/")
+          ? Response.json({ detail: "not accepted" }, { status: 401 })
+          : Response.json({ error: { message: "down" } }, { status: 503 });
+      },
+    });
+
+    try {
+      const refused = new ChatGptAdapter({
+        token: async () => TOKEN,
+        baseUrl: `http://127.0.0.1:${refusing.port}/refused/v1`,
+      });
+
+      const refusal = await refused.listModels().catch((caught: unknown) => caught);
+
+      expect(refusal).toBeInstanceOf(ChatGptError);
+      expect(refusal).toMatchObject({ kind: "unauthorized", status: 401 });
+      expect(refused.failure).toBe(refusal as Error);
+      expect(await refused.listModels().catch((caught: unknown) => caught)).toBe(refusal);
+
+      const tools = await client(refused).start(INPUT).runTools(hooks(), signal());
+
+      expect(tools).toMatchObject({ ok: false, kind: "model_error" });
+      expect(tools.ok ? "" : tools.error).toContain("HTTP 401");
+      expect(paths).toEqual(["/refused/v1/models"]);
+
+      const down = new ChatGptAdapter({
+        token: async () => TOKEN,
+        baseUrl: `http://127.0.0.1:${refusing.port}/down/v1`,
+      });
+
+      const error = await down.listModels().catch((caught: unknown) => caught);
+
+      expect(String(error)).toContain("the model list request failed (HTTP 503)");
+      expect(down.failure).toBeUndefined();
+
+      await down.listModels().catch(() => {});
+
+      expect(paths.slice(1)).toEqual(["/down/v1/models", "/down/v1/models"]);
+    } finally {
+      refusing.stop(true);
+    }
+  });
+
   test("an error event in a stream that stays open fails the call and closes the stream", async () => {
     const plan = adapter();
     const closed = Promise.withResolvers<boolean>();

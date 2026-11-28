@@ -23,6 +23,12 @@ import { WorkflowEnd } from "./WorkflowEnd.ts";
  * and the fields of that result join the outer state, while its inner state stays hidden. Its flow steps are given once
  * with `bind`, by the kit's `WorkflowRegistry` when the container starts.
  *
+ * The state is a plain record: it keeps the own fields of the input and of what each flow step returns, and no getter
+ * or method of a class. So the input and what a flow step returns are plain objects, written with `{}` or made without
+ * a prototype. `run` throws on any other input, an instance of a class or an array, before anything of the run starts
+ * and without asking `rescue`. A flow step that returns one, or a listed workflow whose result is one, ends the
+ * workflow with an error, which `rescue` gets as any error of a flow step.
+ *
  * `run` opens a run when none is open: its grant is that of the permission group `group` names, every permission when
  * it names none, and the container builds its run components.
  * Inside an open run, as a flow step of another workflow or called from a flow step, it joins that run. Either way the run's
@@ -59,6 +65,17 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
     this.name = this.spec.name;
   }
 
+  /** What `value` is when it is no plain object, for an error text; `undefined` for a plain object. */
+  private static notPlain(value: object): string | undefined {
+    const prototype = Object.getPrototypeOf(value) as object | null;
+
+    if (prototype === null || prototype === Object.prototype) return undefined;
+
+    const name = typeof prototype.constructor === "function" ? prototype.constructor.name : "";
+
+    return name === "" ? "an object with a prototype of its own" : `an instance of ${name}`;
+  }
+
   /** The command that is running this workflow; read outside a command, it throws. */
   protected get command(): CommandCall {
     return CommandCall.current(`the workflow ${this.name}`);
@@ -93,8 +110,8 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
   }
 
   /**
-   * Turns the parsed command line into the workflow's input. A workflow with a `command` overrides it; a line it
-   * cannot take throws a `UsageError`, and the CLI prints the error and the usage.
+   * Turns the parsed command line into the workflow's input, a plain object. A workflow with a `command` overrides it;
+   * a line it cannot take throws a `UsageError`, and the CLI prints the error and the usage.
    */
   public commandInput(_args: CommandArgs): Input {
     throw new Error(`the workflow ${this.name} does not turn a command line into its input; it overrides commandInput`);
@@ -106,6 +123,14 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
     if (parts === undefined) {
       throw new Error(
         `the workflow ${this.name} has no flow steps; the WorkflowRegistry gives them when the container starts`,
+      );
+    }
+
+    const given = WorkflowBase.notPlain(input);
+
+    if (given !== undefined) {
+      throw new Error(
+        `the workflow ${this.name} got ${given} as its input, not a plain object; the state is a plain record and keeps no getter or method of a class, so pass a plain object`,
       );
     }
 
@@ -192,6 +217,14 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
         run.throwFailure();
 
         if (output instanceof WorkflowEnd) return output.result as Result;
+
+        const returned = typeof output === "object" && output !== null ? WorkflowBase.notPlain(output) : undefined;
+
+        if (returned !== undefined) {
+          throw new Error(
+            `the flow step ${part.name} of the workflow ${this.name} returned ${returned}, not a plain object; the state is a plain record and keeps no getter or method of a class, so return a plain object`,
+          );
+        }
 
         state = { ...state, ...(output as object) };
       }

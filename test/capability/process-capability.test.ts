@@ -21,4 +21,20 @@ describe("ProcessCapability.stream", () => {
     expect(outcome).toEqual({ kind: "timed_out", timeoutMs: 300 });
     expect(Date.now() - started).toBeLessThan(5_000);
   }, 10_000);
+
+  test("reports the timeout when the program has ended and a program it started keeps the error output open", async () => {
+    const started = Date.now();
+    const outcome = await new ShellProcess().run("sleep 2 >/dev/null & exit 0", 300);
+
+    expect(outcome).toEqual({ kind: "timed_out", timeoutMs: 300 });
+    expect(Date.now() - started).toBeLessThan(1_500);
+  }, 10_000);
+
+  test("reports the timeout when the program has ended and a program it started keeps the output open", async () => {
+    const started = Date.now();
+    const outcome = await new ShellProcess().run("sleep 2 2>/dev/null & exit 0", 300);
+
+    expect(outcome).toEqual({ kind: "timed_out", timeoutMs: 300 });
+    expect(Date.now() - started).toBeLessThan(1_500);
+  }, 10_000);
 });
