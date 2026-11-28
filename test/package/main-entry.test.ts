@@ -14,17 +14,22 @@ afterEach(() => {
 test("the main entry alone runs the example with a hand-written model adapter", async () => {
   const dir = mkdtempSync(join(tmpdir(), "harness-kit-main-entry-"));
   const path = join(dir, "note.txt");
+  const other = join(dir, "other.txt");
   const read: unknown[] = [];
+  const refused: unknown[] = [];
 
   dirs.push(dir);
   writeFileSync(path, "Harnesses are models with tools.");
+  writeFileSync(other, "Another file.");
 
   const llm: LlmAdapter = {
     provider: "none",
     model: "hand-written",
     start: () => ({
       runTools: async (hooks) => {
-        const result = await hooks.runTool({ id: "call-1", name: "read_file", input: { path } });
+        refused.push(await hooks.runTool({ id: "call-0", name: "read_file", input: { path: other } }));
+
+        const result = await hooks.runTool({ id: "call-1", name: "read_file", input: {} });
 
         read.push(result.output);
 
@@ -43,4 +48,7 @@ test("the main entry alone runs the example with a hand-written model adapter", 
   expect(await summarize({ path, llm, log: { debug: quiet, info: quiet, warn: quiet } })).toBe(
     "The file says: Harnesses are models with tools.",
   );
+
+  expect(refused).toHaveLength(1);
+  expect(JSON.stringify(refused)).not.toContain("Another file.");
 });

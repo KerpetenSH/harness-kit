@@ -1,8 +1,6 @@
 import type { HarnessLogger, LlmAdapter } from "@kerpetensh/harness-kit";
 import type { z } from "zod";
-import type { readFileInput, summaryOutput } from "../schemas/summary-schema";
-
-export type ReadFileInput = z.infer<typeof readFileInput>;
+import type { summaryOutput } from "../schemas/summary-schema";
 
 export type Summary = z.infer<typeof summaryOutput>;
 

@@ -13,7 +13,7 @@ export function RunValue(key: string) {
   return (target: object, field: string | symbol): void => {
     const name = String(field);
 
-    Object.defineProperty(target, name, {
+    Object.defineProperty(target, field, {
       get(this: object): unknown {
         return RunScope.value(this, name, key);
       },

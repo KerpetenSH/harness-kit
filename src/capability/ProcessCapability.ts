@@ -6,6 +6,9 @@ import type { PipedProcess, ProcessOutcome, ProcessResult, ProcessSettings } fro
  * A capability that runs a program. It reads the command, the fixed arguments, the working directory and the
  * environment from `processSettings` each time it starts the program, so a run capability can give them from the
  * values of its run.
+ *
+ * `stream` gives the program `timeoutMs` to end: the time runs until the program has exited, not only until it closes
+ * its output, so a program that closes its output and goes on running is killed and reported as `timed_out`.
  */
 export abstract class ProcessCapability extends CapabilityBase {
   protected abstract processSettings(): ProcessSettings;
@@ -54,6 +57,8 @@ export abstract class ProcessCapability extends CapabilityBase {
 
         stopped = !take(value);
       }
+
+      if (!stopped) await proc.exited;
     } catch (error) {
       if (!timedOut) throw error;
     } finally {
@@ -69,9 +74,7 @@ export abstract class ProcessCapability extends CapabilityBase {
       return { kind: "stopped" };
     }
 
-    const exitCode = await proc.exited;
-
-    return { kind: "exited", exitCode, stderr: await stderr };
+    return { kind: "exited", exitCode: await proc.exited, stderr: await stderr };
   }
 
   private spawn(args: readonly string[]): PipedProcess {

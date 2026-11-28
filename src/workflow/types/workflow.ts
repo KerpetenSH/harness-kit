@@ -69,11 +69,18 @@ export type EndCheck<Part, Result> = [EndOf<Part>] extends [WorkflowEnd<Result>]
   ? unknown
   : FlowStepEndsWithOtherResult<Part>;
 
-/** `unknown` when the flow step fits after `State`, otherwise a marker type that names the flow step and the problem. */
+/** The keys of every member of a union: `keyof` alone gives only the keys all members share. */
+export type KeysOf<Type> = Type extends unknown ? keyof Type : never;
+
+/**
+ * `unknown` when the flow step fits after `State`, otherwise a marker type that names the flow step and the problem. A
+ * flow step whose `execute` returns different fields on different paths adds a field twice when any of its paths adds
+ * a field the state already has.
+ */
 export type Link<Part, State, Result> = [State] extends [NeedsOf<Part>]
-  ? [keyof State & keyof AddsOf<Part>] extends [never]
+  ? [KeysOf<State> & KeysOf<AddsOf<Part>>] extends [never]
     ? EndCheck<Part, Result>
-    : FlowStepAddsTwice<Part, keyof State & keyof AddsOf<Part>>
+    : FlowStepAddsTwice<Part, KeysOf<State> & KeysOf<AddsOf<Part>>>
   : FlowStepNeedsMore<Part, Exclude<keyof NeedsOf<Part>, keyof State>>;
 
 /** `unknown` when the flow steps run in a valid order from `State` to `Final`, otherwise the first marker type. */

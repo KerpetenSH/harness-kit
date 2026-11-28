@@ -21,9 +21,7 @@ test("the README example reads the file through its tool and gives the model's s
   writeFileSync(path, "Harnesses are models with tools.");
 
   const script = [
-    scriptedAnswer([
-      { type: "tool-call", toolCallId: "call-1", toolName: "read_file", input: JSON.stringify({ path }) },
-    ]),
+    scriptedAnswer([{ type: "tool-call", toolCallId: "call-1", toolName: "read_file", input: JSON.stringify({}) }]),
     scriptedAnswer([{ type: "text", text: "I read the file." }]),
     scriptedAnswer([{ type: "text", text: JSON.stringify({ summary: "A note about harnesses." }) }]),
   ];

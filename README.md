@@ -20,6 +20,8 @@ bun add ai @ai-sdk/anthropic @ai-sdk/openai @openrouter/ai-sdk-provider
 
 The kit runs on Bun 1.4 or newer. Your `tsconfig.json` needs `"experimentalDecorators": true` and the Bun types (`@types/bun`).
 
+When you compile your program to JavaScript with `tsc`, also set `"useDefineForClassFields": false`. With the default for `ES2022` and newer targets, `tsc` writes every declared field into the class, and a field written that way hides the getter that `@Use` and `@RunValue` put there: the field reads `undefined`. Running the TypeScript files with Bun needs no such setting.
+
 ## The kinds
 
 A class that does work is a component. A decorator marks it, the container builds it, and other classes take it through a field.
@@ -50,17 +52,25 @@ The doc comments in the source are the reference.
 
 A program that has a model read a text file and summarize it. Every file below is in [`examples/summary`](examples/summary), and the tests run it.
 
-A capability is the kind of class that reaches outside the program. This one reads a file.
+A capability is the kind of class that reaches outside the program. This one reads a file. It belongs to one run (`scope: "run"`) and reads the one file the run is about: `@RunValue("path")` gives it the `path` of the workflow's input. The model cannot name another file.
 
-`examples/summary/TextFiles.ts`
+`examples/summary/TextFile.ts`
 
 ```ts
-import { Capability, CapabilityBase } from "@kerpetensh/harness-kit";
+import { Capability, CapabilityBase, RunValue } from "@kerpetensh/harness-kit";
 
-@Capability({ name: "text-files", description: "Reads a text file.", permission: "files:read" })
-export class TextFiles extends CapabilityBase {
-  public read(path: string): Promise<string> {
-    return Bun.file(path).text();
+@Capability({
+  name: "text-file",
+  description: "Reads the text file the run is about.",
+  permission: "files:read",
+  scope: "run",
+})
+export class TextFile extends CapabilityBase {
+  @RunValue("path")
+  private readonly path!: string;
+
+  public read(): Promise<string> {
+    return Bun.file(this.path).text();
   }
 }
 ```
@@ -72,7 +82,7 @@ The zod schemas: what the tool takes and what the harness answers.
 ```ts
 import { z } from "zod";
 
-export const readFileInput = z.strictObject({ path: z.string() });
+export const readFileInput = z.strictObject({});
 
 export const summaryOutput = z.strictObject({ summary: z.string() });
 ```
@@ -84,9 +94,7 @@ The types. `SummaryInput` is the input of the workflow.
 ```ts
 import type { HarnessLogger, LlmAdapter } from "@kerpetensh/harness-kit";
 import type { z } from "zod";
-import type { readFileInput, summaryOutput } from "../schemas/summary-schema";
-
-export type ReadFileInput = z.infer<typeof readFileInput>;
+import type { summaryOutput } from "../schemas/summary-schema";
 
 export type Summary = z.infer<typeof summaryOutput>;
 
@@ -97,23 +105,22 @@ export interface SummaryInput {
 }
 ```
 
-A tool the model can call. It takes the capability with `@Use`; the kit checks the input against the schema before `execute` runs.
+A tool the model can call. It takes the capability with `@Use`; the kit checks the input against the schema before `execute` runs. The tool takes no input, so the model chooses when to read, not what.
 
 `examples/summary/ReadFileTool.ts`
 
 ```ts
 import { Tool, Use } from "@kerpetensh/harness-kit";
 import { readFileInput } from "./schemas/summary-schema";
-import { TextFiles } from "./TextFiles";
-import type { ReadFileInput } from "./types/summary";
+import { TextFile } from "./TextFile";
 
-@Tool({ name: "read_file", description: "Reads a text file and returns its text.", input: readFileInput })
+@Tool({ name: "read_file", description: "Returns the text of the file to summarize.", input: readFileInput })
 export class ReadFileTool {
-  @Use(TextFiles)
-  private readonly files!: TextFiles;
+  @Use(TextFile)
+  private readonly file!: TextFile;
 
-  public execute(input: ReadFileInput): Promise<string> {
-    return this.files.read(input.path);
+  public execute(): Promise<string> {
+    return this.file.read();
   }
 }
 ```
@@ -202,12 +209,12 @@ import { ReadFileTool } from "./ReadFileTool";
 import { SummaryHarness } from "./SummaryHarness";
 import { SummaryStep } from "./SummaryStep";
 import { SummaryWorkflow } from "./SummaryWorkflow";
-import { TextFiles } from "./TextFiles";
+import { TextFile } from "./TextFile";
 import type { SummaryInput } from "./types/summary";
 
 export async function summarize(input: SummaryInput): Promise<string> {
   const app = await HarnessApplication.create({
-    components: [TextFiles, ReadFileTool, SummaryHarness, SummaryStep, SummaryWorkflow],
+    components: [TextFile, ReadFileTool, SummaryHarness, SummaryStep, SummaryWorkflow],
   });
 
   await app.start();

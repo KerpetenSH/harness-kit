@@ -35,7 +35,7 @@ export function Use(target: RunClass, options: UseOptions = {}) {
 
     CapabilityUses.onClass(owner.constructor, use);
 
-    Object.defineProperty(owner, name, {
+    Object.defineProperty(owner, field, {
       get(this: object): unknown {
         return RunScope.read(this, use);
       },

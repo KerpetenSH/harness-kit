@@ -90,6 +90,7 @@ const IMPORTS = [
   'import { DiscountStep } from "./DiscountStep.ts";',
   'import { ItemsStep } from "./ItemsStep.ts";',
   'import { PriceStep } from "./PriceStep.ts";',
+  'import { RepriceStep } from "./RepriceStep.ts";',
   'import { TotalStep } from "./TotalStep.ts";',
   'import type { Discount, OrderInput, OrderResult, ShopResult } from "./types/workflow.ts";',
   "",
@@ -268,12 +269,13 @@ describe("@Workflow at compile time", () => {
       "probe-order.ts": order("PriceStep, ItemsStep, DiscountStep, TotalStep"),
       "probe-missing.ts": order("ItemsStep, PriceStep, TotalStep"),
       "probe-twice.ts": order("ItemsStep, PriceStep, PriceStep, DiscountStep, TotalStep"),
+      "probe-branch.ts": order("ItemsStep, PriceStep, RepriceStep, DiscountStep, TotalStep"),
       "probe-final.ts": order("ItemsStep, PriceStep, DiscountStep"),
       "probe-end.ts": order("ItemsStep, PriceStep, DiscountStep, TotalStep", "ShopResult"),
     });
 
     expect(errors.map(({ file, line, code }) => ({ file, line, code }))).toEqual(
-      ["order", "missing", "twice", "final", "end"].map((name) => ({
+      ["order", "missing", "twice", "branch", "final", "end"].map((name) => ({
         file: `probe-${name}.ts`,
         line: DECORATOR_LINE,
         code: 1238,
@@ -285,6 +287,7 @@ describe("@Workflow at compile time", () => {
     expect(texts["probe-order.ts"]).toContain("'FlowStepNeedsMore<typeof PriceStep, \"count\">'");
     expect(texts["probe-missing.ts"]).toContain("'FlowStepNeedsMore<typeof TotalStep, \"discount\">'");
     expect(texts["probe-twice.ts"]).toContain("'FlowStepAddsTwice<typeof PriceStep, \"prices\">'");
+    expect(texts["probe-branch.ts"]).toContain("'FlowStepAddsTwice<typeof RepriceStep, \"prices\">'");
     expect(texts["probe-final.ts"]).toContain("'NoStepAdds<\"total\">'");
     expect(texts["probe-end.ts"]).toContain("'FlowStepEndsWithOtherResult<typeof ItemsStep>'");
   }, 60_000);

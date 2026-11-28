@@ -7,6 +7,7 @@ import {
   Run,
   RunGuard,
   RunScope,
+  RunValue,
   Toolbox,
   type ToolOutcome,
   toolSpec,
@@ -16,6 +17,7 @@ import {
 import { errorChain, limits, log, mockClient, quietLogger } from "../harness-kit-utils.ts";
 import { Marker } from "../Marker.ts";
 import { SlowTool } from "../SlowTool.ts";
+import { SymbolOwner } from "../SymbolOwner.ts";
 import { BrokenReadHarness } from "./BrokenReadHarness.ts";
 import { BrokenReadTool } from "./BrokenReadTool.ts";
 import { BrokenRunWorkflow } from "./BrokenRunWorkflow.ts";
@@ -157,6 +159,16 @@ describe("a run component", () => {
 
     expect(counted.warm).toBe(true);
     expect(counted.label).toBe("warm");
+  });
+
+  test("a @RunValue field with a symbol key gets its getter under that key", () => {
+    const key = Symbol("repo");
+
+    RunValue("repo")(SymbolOwner.prototype, key);
+
+    expect(Object.getOwnPropertyDescriptor(SymbolOwner.prototype, key)?.get).toBeFunction();
+    expect(Object.getOwnPropertyNames(SymbolOwner.prototype)).not.toContain("Symbol(repo)");
+    expect(() => Reflect.get(new SymbolOwner(), key)).toThrow('SymbolOwner.Symbol(repo) reads the run value "repo"');
   });
 
   test("a @RunValue the run does not have throws an error that names the class, the field and the key", async () => {

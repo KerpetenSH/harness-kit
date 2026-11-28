@@ -21,6 +21,8 @@ export interface ShopResult {
   readonly receipt: string;
 }
 
+export type Repriced = { readonly prices: readonly number[] } | { readonly repriced: boolean };
+
 export interface ProbeDiagnostic {
   readonly file: string;
   readonly line: number;

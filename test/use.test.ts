@@ -23,6 +23,7 @@ import { SearchCapability } from "./SearchCapability.ts";
 import { SkillSource } from "./SkillSource.ts";
 import { SkillTool } from "./SkillTool.ts";
 import { SlowTool } from "./SlowTool.ts";
+import { SymbolOwner } from "./SymbolOwner.ts";
 
 const groups = new PermissionGroupSet({
   read: ["repo:read"],
@@ -42,6 +43,16 @@ function toolbox(tool: ToolHandler, capabilities: Run): Toolbox {
 }
 
 describe("@Use", () => {
+  test("a field with a symbol key gets its getter under that key", () => {
+    const key = Symbol("marker");
+
+    Use(Marker)(SymbolOwner.prototype, key);
+
+    expect(Object.getOwnPropertyDescriptor(SymbolOwner.prototype, key)?.get).toBeFunction();
+    expect(Object.getOwnPropertyNames(SymbolOwner.prototype)).toEqual(["constructor"]);
+    expect(() => Reflect.get(new SymbolOwner(), key)).toThrow("SymbolOwner.Symbol(marker) was read outside a run");
+  });
+
   test("records the capabilities a tool uses, the fields of its base class first", () => {
     expect(toolSpec(OptionalSearchTool).uses).toEqual([
       { field: "reader", capability: Reader, required: true },

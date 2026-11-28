@@ -1,14 +1,13 @@
 import { Tool, Use } from "@kerpetensh/harness-kit";
 import { readFileInput } from "./schemas/summary-schema";
-import { TextFiles } from "./TextFiles";
-import type { ReadFileInput } from "./types/summary";
+import { TextFile } from "./TextFile";
 
-@Tool({ name: "read_file", description: "Reads a text file and returns its text.", input: readFileInput })
+@Tool({ name: "read_file", description: "Returns the text of the file to summarize.", input: readFileInput })
 export class ReadFileTool {
-  @Use(TextFiles)
-  private readonly files!: TextFiles;
+  @Use(TextFile)
+  private readonly file!: TextFile;
 
-  public execute(input: ReadFileInput): Promise<string> {
-    return this.files.read(input.path);
+  public execute(): Promise<string> {
+    return this.file.read();
   }
 }
