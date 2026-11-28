@@ -12,7 +12,7 @@ import {
   Run,
   RunGuard,
 } from "../src/index.ts";
-import { Builds } from "./Builds.ts";
+import { Builds } from "./capability/Builds.ts";
 import type { Recorded } from "./types/fakes.ts";
 import type {
   LanguageModelV4CallOptions,
@@ -21,7 +21,7 @@ import type {
   ScriptedModel,
   Usage,
 } from "./types/mock.ts";
-import type { ProbeDiagnostic } from "./types/workflow.ts";
+import type { ProbeDiagnostic } from "./workflow/types/workflow.ts";
 
 export const bodies: Recorded[] = [];
 

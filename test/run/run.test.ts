@@ -14,10 +14,9 @@ import {
   Use,
   WorkflowRegistry,
 } from "../../src/index.ts";
+import { Marker } from "../capability/Marker.ts";
 import { errorChain, limits, log, mockClient, quietLogger } from "../harness-kit-utils.ts";
-import { Marker } from "../Marker.ts";
-import { SlowTool } from "../SlowTool.ts";
-import { SymbolOwner } from "../SymbolOwner.ts";
+import { SlowTool } from "../tool/SlowTool.ts";
 import { BrokenReadHarness } from "./BrokenReadHarness.ts";
 import { BrokenReadTool } from "./BrokenReadTool.ts";
 import { BrokenRunWorkflow } from "./BrokenRunWorkflow.ts";
@@ -45,6 +44,7 @@ import { SecondRunStep } from "./SecondRunStep.ts";
 import { SharedReadTool } from "./SharedReadTool.ts";
 import { SharedSource } from "./SharedSource.ts";
 import { SwallowingStep } from "./SwallowingStep.ts";
+import { SymbolOwner } from "./SymbolOwner.ts";
 import { TopService } from "./TopService.ts";
 import { TwinSource } from "./TwinSource.ts";
 import { TwinSourceDouble } from "./TwinSourceDouble.ts";
