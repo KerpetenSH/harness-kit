@@ -28,11 +28,11 @@ A class that does work is a component. A decorator marks it, the container build
 
 | Kind | Marked with | What it is |
 |---|---|---|
-| Capability | `@Capability({ name, description, permission?, scope? })`, `extends CapabilityBase` | Reaches outside the program: files, the network, another program (`ProcessCapability`). With `scope: "run"` it is built once per run. |
+| Capability | `@Capability({ name, description, permission?, scope? })`, `extends CapabilityBase` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most). With `scope: "run"` it is built once per run. |
 | Service | `@Service(name)` from `@asenajs/ioc` | Logic with no outside reach, one instance for the program. |
 | Run service | `@RunService(name)` | Logic or state that belongs to one run. |
 | Tool | `@Tool({ name, description, input })` | Something a model can call. `input` is a zod schema. |
-| Harness | `@Harness({ name, tools, permissions })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. |
+| Harness | `@Harness({ name, tools, permissions })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
 | Context | `@Context({ ...limits })`, `extends ContextBase` | The text a harness sends to the model. It is no component: the harness builds it with `new`. |
 | Flow step | `@FlowStep({ name, description })`, `extends FlowStepBase` | One step of a workflow. It reads the state so far and adds fields to it. |
 | Workflow | `@Workflow({ name, description, steps, command? })`, `extends WorkflowBase` | A chain of flow steps over one state. With a `command` it is a command of a CLI. |

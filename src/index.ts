@@ -4,6 +4,7 @@ export { Capability, capabilitySpec } from "./capability/Capability.decorator.ts
 export { CapabilityBase } from "./capability/CapabilityBase.ts";
 export { CapabilityUses } from "./capability/CapabilityUses.ts";
 export { ProcessCapability } from "./capability/ProcessCapability.ts";
+export { ProcessTimeoutError } from "./capability/ProcessTimeoutError.ts";
 export * from "./capability/types/capability.ts";
 export { Use } from "./capability/Use.decorator.ts";
 export { CLI, cliSpec } from "./cli/CLI.decorator.ts";

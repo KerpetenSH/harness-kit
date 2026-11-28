@@ -13,3 +13,5 @@ export const slowInput = z.strictObject({ waitMs: z.int().min(0), file: z.string
 export const emptyInput = z.strictObject({});
 
 export const stampInput = z.strictObject({ waitMs: z.int().min(0) });
+
+export const lateInput = z.strictObject({ waitMs: z.int().min(0).optional(), fail: z.boolean().optional() });

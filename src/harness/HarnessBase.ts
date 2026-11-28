@@ -25,6 +25,15 @@ import type { HarnessOptions, HarnessRun, HarnessSpec } from "./types/harness.ts
  * A run that cannot make ready what a tool takes ends the harness run: `run` throws the build's error as it is, the
  * model is not called again and gives no final answer. Harness runs that share that run end the same way, at their next
  * tool call or step, and one that starts in a failed run throws at once.
+ *
+ * The step deadline of the limits holds for a tool call too: one timer aborts the model call and ends the wait for a
+ * tool. A tool call that has not ended by then is answered with an error that names the tool and says it did not
+ * finish, a warning is logged, the call stays counted, and the run ends as after any step that ran past the deadline:
+ * its reason is `time_budget` and the final answer is asked for. The harness only stops waiting; it does not cancel the
+ * tool's work. The tool goes on in the scope of its run, where its `@Use` fields still read the run's instances, and a
+ * process it started keeps running until it ends or the program exits, so a capability that starts programs still
+ * bounds them itself. What the tool returns or throws later is dropped: it reaches neither the model, the usage nor
+ * the log. A run it fails later by a build that throws is still a failed run for whatever runs in it next.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -52,6 +61,32 @@ export abstract class HarnessBase<
 
   public constructor() {
     this.spec = harnessSpec(new.target);
+  }
+
+  private static unfinished(tool: string): string {
+    return `${tool} did not finish before the time limit; give your final answer now`;
+  }
+
+  /**
+   * What `work` gives, or `undefined` when `deadline` aborts first. `work` is not stopped then: it goes on, and what it
+   * gives or throws later is dropped.
+   */
+  private static async inTime<T>(work: Promise<T>, deadline: AbortSignal): Promise<T | undefined> {
+    let giveUp: () => void = () => {};
+
+    const late = new Promise<undefined>((resolve) => {
+      giveUp = () => resolve(undefined);
+    });
+
+    deadline.addEventListener("abort", giveUp, { once: true });
+
+    if (deadline.aborted) giveUp();
+
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      deadline.removeEventListener("abort", giveUp);
+    }
   }
 
   public bind(tools: readonly BoundTool[]): void {
@@ -93,6 +128,7 @@ export abstract class HarnessBase<
     const halt = (): RunFailure | undefined => run.failure ?? thrown;
 
     if (reason === undefined) {
+      const deadline = AbortSignal.timeout(budget.stepMs());
       let tools: ToolPhaseOutcome;
 
       try {
@@ -111,14 +147,27 @@ export abstract class HarnessBase<
                 return { id: call.id, name: call.name, output: this.skippedToolCall[refused], isError: true };
               }
 
-              let result: ToolOutcome;
+              let result: ToolOutcome | undefined;
 
               try {
-                result = await toolbox.execute(call.name, call.input);
+                result = await HarnessBase.inTime(toolbox.execute(call.name, call.input), deadline);
               } catch (failure) {
                 thrown ??= { error: failure };
 
                 throw failure;
+              }
+
+              if (result === undefined) {
+                reason ??= "time_budget";
+
+                log.warn("tool call timed out", {
+                  harness: this.spec.name,
+                  tool: call.name,
+                  input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
+                  calls: budget.toolCalls,
+                });
+
+                return { id: call.id, name: call.name, output: HarnessBase.unfinished(call.name), isError: true };
               }
 
               log.info("tool call", {
@@ -165,7 +214,7 @@ export abstract class HarnessBase<
               stepStart = end;
             },
           },
-          AbortSignal.timeout(budget.stepMs()),
+          deadline,
         );
       } catch (failure) {
         const halted = halt();

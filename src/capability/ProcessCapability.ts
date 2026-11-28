@@ -1,6 +1,7 @@
 import type { ReadableStreamDefaultReader } from "node:stream/web";
 import { errorMessage } from "../harness-kit-utils.ts";
 import { CapabilityBase } from "./CapabilityBase.ts";
+import { ProcessTimeoutError } from "./ProcessTimeoutError.ts";
 import type { PipedProcess, ProcessOutcome, ProcessResult, ProcessSettings } from "./types/capability.ts";
 
 /**
@@ -8,50 +9,108 @@ import type { PipedProcess, ProcessOutcome, ProcessResult, ProcessSettings } fro
  * environment from `processSettings` each time it starts the program, so a run capability can give them from the
  * values of its run.
  *
- * `stream` gives the program `timeoutMs` to end: the time runs until the program has exited and its output and error
- * output are read to their end, not only until it closes its output. A program that closes its output and goes on
- * running is killed and reported as `timed_out`. So is one that has exited while a program it started keeps the output
- * or the error output open: `stream` stops reading then and returns; it does not kill that other program.
+ * Every program it starts has a time limit, so none is left running behind the program that started it. `collect`
+ * gives the program `MAX_RUN_MS` unless its caller gives a shorter `timeoutMs`; `stream` takes `timeoutMs` from its
+ * caller. Both refuse a limit that is not a finite number over 0 or that is over `MAX_RUN_MS`: they throw a
+ * `RangeError` and start nothing.
+ *
+ * The time runs until the program has exited and its output and error output are read to their end, not only until it
+ * closes its output. When it is up, the program is killed, the reads that are still open are dropped, and the method
+ * returns once the program is gone: `stream` reports `timed_out`, `collect` throws a `ProcessTimeoutError`. So it goes
+ * for a program that closes its output and goes on running, and for one that has exited while a program it started
+ * keeps the output or the error output open. `stream` kills the program too when `take` returns `false` or throws.
+ *
+ * The kill reaches the started program only. A program that one started in turn is not killed: the method stops
+ * waiting for it and returns, and that program goes on until it ends by itself.
  */
 export abstract class ProcessCapability extends CapabilityBase {
-  protected abstract processSettings(): ProcessSettings;
+  /** The longest a program started by `collect` or `stream` may take to finish: 5 minutes. */
+  public static readonly MAX_RUN_MS = 300_000;
 
-  protected async collect(args: readonly string[]): Promise<ProcessResult> {
-    const proc = this.spawn(args);
+  private static checkLimit(timeoutMs: number): void {
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= ProcessCapability.MAX_RUN_MS) return;
 
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).arrayBuffer(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-
-    return { exitCode, stdout: Buffer.from(stdout), stderr };
+    throw new RangeError(
+      `the time limit of a program is over 0 ms and at most ${ProcessCapability.MAX_RUN_MS} ms, not ${timeoutMs} ms`,
+    );
   }
 
+  protected abstract processSettings(): ProcessSettings;
+
+  /**
+   * Runs the program to its end and gives its exit code, its whole output and its error output. A program that does
+   * not finish within `timeoutMs`, `MAX_RUN_MS` unless given, is killed, and `collect` throws a `ProcessTimeoutError`.
+   */
+  protected async collect(
+    args: readonly string[],
+    timeoutMs: number = ProcessCapability.MAX_RUN_MS,
+  ): Promise<ProcessResult> {
+    ProcessCapability.checkLimit(timeoutMs);
+
+    const settings = this.processSettings();
+    const chunks: Uint8Array[] = [];
+
+    const outcome = await this.finish(
+      this.spawn(settings, args),
+      (chunk) => {
+        chunks.push(chunk);
+
+        return true;
+      },
+      timeoutMs,
+    );
+
+    if (outcome.kind === "exited") {
+      return { exitCode: outcome.exitCode, stdout: Buffer.concat(chunks), stderr: outcome.stderr };
+    }
+
+    throw new ProcessTimeoutError(settings.command, timeoutMs);
+  }
+
+  /**
+   * Runs the program and gives `take` its output chunk by chunk; `take` returns `false` to stop it. The outcome says
+   * how it went: the program exited, was stopped by `take`, was killed after `timeoutMs`, or could not be started.
+   */
   protected async stream(
     args: readonly string[],
     take: (chunk: Uint8Array) => boolean,
     timeoutMs: number,
   ): Promise<ProcessOutcome> {
+    ProcessCapability.checkLimit(timeoutMs);
+
     let proc: PipedProcess;
 
     try {
-      proc = this.spawn(args);
+      proc = this.spawn(this.processSettings(), args);
     } catch (error) {
-      return { kind: "not_started", error: errorMessage(error) };
+      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+
+      return { kind: "not_started", error: errorMessage(error), ...(code === undefined ? {} : { code }) };
     }
 
+    return this.finish(proc, take, timeoutMs);
+  }
+
+  private async finish(
+    proc: PipedProcess,
+    take: (chunk: Uint8Array) => boolean,
+    timeoutMs: number,
+  ): Promise<ProcessOutcome> {
     const output = proc.stdout.getReader();
     const errors = proc.stderr.getReader();
     const stderr = this.text(errors);
     let timedOut = false;
     let stopped = false;
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const end = (): void => {
       proc.kill("SIGKILL");
       output.cancel().catch(() => {});
       errors.cancel().catch(() => {});
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      end();
     }, timeoutMs);
 
     try {
@@ -68,17 +127,25 @@ export abstract class ProcessCapability extends CapabilityBase {
         await stderr;
       }
     } catch (error) {
-      if (!timedOut) throw error;
+      if (!timedOut) {
+        end();
+        await proc.exited;
+
+        throw error;
+      }
     } finally {
       clearTimeout(timer);
     }
 
-    if (timedOut) return { kind: "timed_out", timeoutMs };
+    if (timedOut) {
+      await proc.exited;
+
+      return { kind: "timed_out", timeoutMs };
+    }
 
     if (stopped) {
-      proc.kill("SIGKILL");
-      await output.cancel().catch(() => {});
-      await errors.cancel().catch(() => {});
+      end();
+      await proc.exited;
 
       return { kind: "stopped" };
     }
@@ -99,8 +166,8 @@ export abstract class ProcessCapability extends CapabilityBase {
     return text + decoder.decode();
   }
 
-  private spawn(args: readonly string[]): PipedProcess {
-    const { command, fixedArgs, cwd, env } = this.processSettings();
+  private spawn(settings: ProcessSettings, args: readonly string[]): PipedProcess {
+    const { command, fixedArgs, cwd, env } = settings;
 
     return Bun.spawn([command, ...fixedArgs, ...args], {
       cwd,
