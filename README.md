@@ -28,7 +28,7 @@ A class that does work is a component. A decorator marks it, the container build
 
 | Kind | Marked with | What it is |
 |---|---|---|
-| Capability | `@Capability({ name, description, permission?, scope? })`, `extends CapabilityBase` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most). With `scope: "run"` it is built once per run. |
+| Capability | `@Capability({ name, description, permission?, scope? })`, `extends CapabilityBase` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, and can give the program an input on its standard input). With `scope: "run"` it is built once per run. |
 | Service | `@Service(name)` from `@asenajs/ioc` | Logic with no outside reach, one instance for the program. |
 | Run service | `@RunService(name)` | Logic or state that belongs to one run. |
 | Tool | `@Tool({ name, description, input })` | Something a model can call. `input` is a zod schema. |

@@ -166,3 +166,52 @@ describe("ProcessCapability.collect", () => {
     expect(() => readFileSync(join(folder, "collect-refused"))).toThrow();
   });
 });
+
+describe("the input of a program", () => {
+  test("collect gives the input to the program on its standard input and closes it", async () => {
+    const result = await new ShellProcess().gather("cat; printf end", undefined, Buffer.from("line one\nşu satır\n"));
+
+    expect(result).toEqual({ exitCode: 0, stdout: Buffer.from("line one\nşu satır\nend"), stderr: "" });
+  });
+
+  test("stream gives the input to the program too", async () => {
+    const chunks: Uint8Array[] = [];
+
+    const outcome = await new ShellProcess().run(
+      "tr a-z A-Z",
+      5_000,
+      (chunk) => {
+        chunks.push(chunk);
+
+        return true;
+      },
+      Buffer.from("shout"),
+    );
+
+    expect(outcome).toEqual({ kind: "exited", exitCode: 0, stderr: "" });
+    expect(Buffer.concat(chunks).toString("utf8")).toBe("SHOUT");
+  });
+
+  test("an input larger than a pipe holds goes through whole", async () => {
+    const input = Buffer.alloc(3_000_000, "x");
+    const result = await new ShellProcess().gather("cat", 20_000, input);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.length).toBe(input.length);
+    expect(result.stdout.equals(input)).toBe(true);
+  }, 30_000);
+
+  test("a program that ends without reading its input is no error", async () => {
+    const result = await new ShellProcess().gather("printf done; exit 2", 20_000, Buffer.alloc(3_000_000, "x"));
+
+    expect(result).toEqual({ exitCode: 2, stdout: Buffer.from("done"), stderr: "" });
+  }, 30_000);
+
+  test("without an input the program reads nothing", async () => {
+    expect(await new ShellProcess().gather("cat; printf end")).toEqual({
+      exitCode: 0,
+      stdout: Buffer.from("end"),
+      stderr: "",
+    });
+  });
+});

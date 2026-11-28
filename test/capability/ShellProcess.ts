@@ -12,12 +12,13 @@ export class ShellProcess extends ProcessCapability {
     script: string,
     timeoutMs: number,
     take: (chunk: Uint8Array) => boolean = () => true,
+    input?: Uint8Array,
   ): Promise<ProcessOutcome> {
-    return this.stream(["-c", script], take, timeoutMs);
+    return this.stream(["-c", script], take, timeoutMs, input);
   }
 
-  public gather(script: string, timeoutMs?: number): Promise<ProcessResult> {
-    return this.collect(["-c", script], timeoutMs);
+  public gather(script: string, timeoutMs?: number, input?: Uint8Array): Promise<ProcessResult> {
+    return this.collect(["-c", script], timeoutMs, input);
   }
 
   protected processSettings(): ProcessSettings {

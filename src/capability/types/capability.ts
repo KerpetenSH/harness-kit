@@ -51,4 +51,4 @@ export type ProcessOutcome =
   | { readonly kind: "stopped" }
   | { readonly kind: "exited"; readonly exitCode: number; readonly stderr: string };
 
-export type PipedProcess = Bun.Subprocess<"ignore", "pipe", "pipe">;
+export type PipedProcess = Bun.Subprocess<"ignore" | Uint8Array, "pipe", "pipe">;
