@@ -1,7 +1,7 @@
 import { defineComponent, Scope } from "@asenajs/ioc";
-import { ClassMetadata } from "../ClassMetadata.ts";
 import { KitKinds } from "../container/KitKinds.ts";
-import { isPermission } from "../harness-kit-utils.ts";
+import { ClassMetadata } from "../metadata/ClassMetadata.ts";
+import { isPermission } from "../permission/permission-utils.ts";
 import type { CapabilityClass, CapabilitySpec } from "./types/capability.ts";
 
 const SPECS = new ClassMetadata<CapabilitySpec>("Capability");

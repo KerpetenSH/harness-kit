@@ -1,6 +1,6 @@
 import type { Class, IocLogger } from "@asenajs/ioc";
 import type { Io } from "../../cli/types/cli.ts";
-import type { PermissionGroupSet } from "../../PermissionGroupSet.ts";
+import type { PermissionGroupSet } from "../../permission/PermissionGroupSet.ts";
 import type { RunClass } from "../../run/types/run.ts";
 import type { KitNames } from "../KitNames.ts";
 

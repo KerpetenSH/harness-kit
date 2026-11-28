@@ -1,6 +1,6 @@
 import { defineComponent } from "@asenajs/ioc";
-import { ClassMetadata } from "../ClassMetadata.ts";
 import { KitKinds } from "../container/KitKinds.ts";
+import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import type { Chain, PartClass, WorkflowSpec } from "./types/workflow.ts";
 import type { WorkflowBase } from "./WorkflowBase.ts";
 

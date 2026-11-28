@@ -1,6 +1,6 @@
 import { defineComponent } from "@asenajs/ioc";
-import { ClassMetadata } from "../ClassMetadata.ts";
 import { KitKinds } from "../container/KitKinds.ts";
+import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import type { CliBase } from "./CliBase.ts";
 import type { CliSpec } from "./types/cli.ts";
 

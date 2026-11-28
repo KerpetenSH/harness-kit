@@ -9,10 +9,6 @@ export interface CapabilitySpec {
   readonly scope?: "run";
 }
 
-export type PermissionGrant =
-  | { readonly group: string; readonly every: true }
-  | { readonly group: string; readonly every: false; readonly permissions: readonly string[] };
-
 export type CapabilityClass<T extends CapabilityBase = CapabilityBase> = abstract new (...args: never[]) => T;
 
 /**

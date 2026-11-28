@@ -1,6 +1,6 @@
 import { type Class, type Container, IocApplication, StartHookError } from "@asenajs/ioc";
 import type { Io } from "../cli/types/cli.ts";
-import { PermissionGroupSet } from "../PermissionGroupSet.ts";
+import { PermissionGroupSet } from "../permission/PermissionGroupSet.ts";
 import { CapabilityRegistry } from "./CapabilityRegistry.ts";
 import { HarnessRegistry } from "./HarnessRegistry.ts";
 import { KitNames } from "./KitNames.ts";

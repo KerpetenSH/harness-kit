@@ -1,7 +1,7 @@
 import { type Container, ICoreServiceNames, Inject, Service } from "@asenajs/ioc";
 import { capabilitySpec } from "../capability/Capability.decorator.ts";
 import type { CapabilitySpec } from "../capability/types/capability.ts";
-import { UnmarkedClassError } from "../UnmarkedClassError.ts";
+import { UnmarkedClassError } from "../metadata/UnmarkedClassError.ts";
 
 /**
  * Tells the capabilities registered in the container. It reads what `@Capability` put on each class, so it builds no

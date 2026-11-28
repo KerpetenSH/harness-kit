@@ -1,15 +1,5 @@
-import type { PermissionGrant } from "./capability/types/capability.ts";
-
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
-}
-
-export function isPermission(value: unknown): value is string {
-  return typeof value === "string" && /^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)*$/.test(value);
-}
-
-export function grants(grant: PermissionGrant, permission: string): boolean {
-  return grant.every || grant.permissions.includes(permission);
 }
 
 function cut(text: string, max: number): string {

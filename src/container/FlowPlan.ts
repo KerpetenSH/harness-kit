@@ -1,12 +1,12 @@
 import { ComponentConstants, type Container, getChainedTypedMetadata, getOwnTypedMetadata } from "@asenajs/ioc";
 import { CapabilityUses } from "../capability/CapabilityUses.ts";
-import { harnessSpec } from "../Harness.decorator.ts";
+import { harnessSpec } from "../harness/Harness.decorator.ts";
+import type { HarnessClass } from "../harness/types/harness.ts";
+import { UnmarkedClassError } from "../metadata/UnmarkedClassError.ts";
 import { FlowHooks } from "../run/FlowHooks.ts";
 import type { Run } from "../run/Run.ts";
 import type { RunClass } from "../run/types/run.ts";
-import { toolSpec } from "../Tool.decorator.ts";
-import type { HarnessClass } from "../types/harness.ts";
-import { UnmarkedClassError } from "../UnmarkedClassError.ts";
+import { toolSpec } from "../tool/Tool.decorator.ts";
 import { registeredName } from "./container-utils.ts";
 import { KitKinds } from "./KitKinds.ts";
 import type { FlowEdge } from "./types/container.ts";

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { ProbeCapability } from "../src/ai-sdk/ProbeCapability.ts";
-import { ProbeHarness } from "../src/ai-sdk/ProbeHarness.ts";
-import { ProbeTool } from "../src/ai-sdk/ProbeTool.ts";
+import { ProbeCapability } from "../src/ai-sdk/probe/ProbeCapability.ts";
+import { ProbeHarness } from "../src/ai-sdk/probe/ProbeHarness.ts";
+import { ProbeTool } from "../src/ai-sdk/probe/ProbeTool.ts";
 import {
   type HarnessClass,
   HarnessWiring,

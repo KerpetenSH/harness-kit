@@ -1,6 +1,6 @@
 import { defineComponent } from "@asenajs/ioc";
-import { ClassMetadata } from "../ClassMetadata.ts";
 import { KitKinds } from "../container/KitKinds.ts";
+import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import type { FlowStepBase } from "./FlowStepBase.ts";
 import type { FlowStepSpec } from "./types/workflow.ts";
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Budget } from "../src/Budget.ts";
+import { Budget } from "../src/budget/Budget.ts";
 import { Run } from "../src/index.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
 import {

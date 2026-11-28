@@ -1,6 +1,6 @@
 import { type Container, ICoreServiceNames, Inject, OnStart, Service } from "@asenajs/ioc";
 import type { RunClass } from "../run/types/run.ts";
-import { WiringError } from "../WiringError.ts";
+import { WiringError } from "../wiring/WiringError.ts";
 import type { RunningPart } from "../workflow/types/workflow.ts";
 import type { WorkflowBase } from "../workflow/WorkflowBase.ts";
 import { registeredName, unregisteredUses } from "./container-utils.ts";

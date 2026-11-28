@@ -1,11 +1,11 @@
 import { type Container, ICoreServiceNames, Inject, OnStart, Service } from "@asenajs/ioc";
-import { harnessSpec } from "../Harness.decorator.ts";
-import type { HarnessBase } from "../HarnessBase.ts";
-import { HarnessWiring } from "../HarnessWiring.ts";
-import { toolSpec } from "../Tool.decorator.ts";
-import type { HarnessClass } from "../types/harness.ts";
-import type { BoundTool, ToolClass, ToolHandler } from "../types/tool.ts";
-import { WiringError } from "../WiringError.ts";
+import { harnessSpec } from "../harness/Harness.decorator.ts";
+import type { HarnessBase } from "../harness/HarnessBase.ts";
+import type { HarnessClass } from "../harness/types/harness.ts";
+import { toolSpec } from "../tool/Tool.decorator.ts";
+import type { BoundTool, ToolClass, ToolHandler } from "../tool/types/tool.ts";
+import { HarnessWiring } from "../wiring/HarnessWiring.ts";
+import { WiringError } from "../wiring/WiringError.ts";
 import { registeredName, unregisteredUses } from "./container-utils.ts";
 import { KitKinds } from "./KitKinds.ts";
 import { KitNames } from "./KitNames.ts";
