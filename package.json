@@ -1,0 +1,99 @@
+{
+  "name": "@kerpetensh/harness-kit",
+  "version": "0.1.0",
+  "description": "A small IoC framework for LLM harnesses on Bun: capabilities, tools, harnesses, workflows and a CLI as decorator-marked components.",
+  "author": "LibirSoft",
+  "license": "MIT",
+  "homepage": "https://github.com/KerpetenSH/harness-kit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KerpetenSH/harness-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/KerpetenSH/harness-kit/issues"
+  },
+  "keywords": [
+    "llm",
+    "harness",
+    "agent",
+    "tools",
+    "ioc",
+    "dependency-injection",
+    "decorators",
+    "bun",
+    "typescript"
+  ],
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./ai-sdk": {
+      "types": "./dist/ai-sdk/index.d.ts",
+      "import": "./dist/ai-sdk/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "check": "bun run lint && bun run typecheck && bun test && bun run no-comments && bun run blank-lines && bun run layout",
+    "lint": "biome ci .",
+    "format": "bun scripts/blank-lines.ts --write && biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "no-comments": "bun scripts/no-comments.ts",
+    "blank-lines": "bun scripts/blank-lines.ts",
+    "layout": "bun scripts/layout.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "bun run build",
+    "smoke": "bun scripts/smoke.ts",
+    "changeset": "changeset",
+    "version-packages": "changeset version"
+  },
+  "peerDependencies": {
+    "@ai-sdk/anthropic": "^4.0.107",
+    "@ai-sdk/openai": "^4.0.122",
+    "@asenajs/ioc": "^0.2.0",
+    "@openrouter/ai-sdk-provider": "^3.1.0",
+    "ai": "^7.0.179",
+    "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/anthropic": {
+      "optional": true
+    },
+    "@ai-sdk/openai": {
+      "optional": true
+    },
+    "@openrouter/ai-sdk-provider": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@ai-sdk/anthropic": "4.0.107",
+    "@ai-sdk/openai": "4.0.122",
+    "@asenajs/ioc": "0.2.0",
+    "@biomejs/biome": "2.6.8",
+    "@changesets/cli": "3.1.0",
+    "@openrouter/ai-sdk-provider": "3.1.0",
+    "@types/bun": "1.4.5",
+    "ai": "7.0.179",
+    "typescript": "7.0.2",
+    "zod": "4.6.7"
+  }
+}
