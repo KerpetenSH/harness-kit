@@ -18,8 +18,11 @@ import type { PoolOptions, PoolRun, PoolSkip, PoolTask, PoolWork } from "./types
  *   `{ kind: "stopped", error }`, and `stopped` of the pool's run holds that error. The pool does not throw then: what
  *   the stop means for the command is the caller's to say.
  *
+ * The jobs run in the run of the options, or the open run: the pool enters that run for every job, so a job's
+ * `@RunValue` and `@Use` fields read it whatever run is open where `run` is called.
+ *
  * Each job adds the usage of its model calls to the tally of its task, and the pool sums all of them into `usage`,
- * those of a job that threw included.
+ * those of a job that threw and those a `skipped` added included.
  *
  * A run component that cannot be built ends the whole run, as it ends a harness run and a workflow: the run of the
  * options, or the open run, keeps the build's error as its `failure`. Once the pool sees it, before a job starts or
@@ -27,7 +30,8 @@ import type { PoolOptions, PoolRun, PoolSkip, PoolTask, PoolWork } from "./types
  * are running and throws the build's error as it is. A pool that starts in a failed run throws at once and runs no job.
  *
  * An error thrown by `failed` or `skipped` themselves stops the pool in the same way: no further job starts, the
- * running ones end, and `run` throws that error.
+ * running ones end, and `run` throws that error. So does a clock that reads `NaN` when a job would start: `run` throws a
+ * `RangeError`.
  */
 export class HarnessPool<Job, Result> {
   private readonly work: PoolWork<Job, Result>;
@@ -52,22 +56,32 @@ export class HarnessPool<Job, Result> {
     this.runIn = options.run ?? RunScope.find();
   }
 
-  /** Runs every job of `jobs` and gives their results in their order; a pool runs once. */
+  /**
+   * Runs every job of `jobs` and gives their results in their order; a pool runs once. It takes a copy of `jobs`, so a
+   * change to the list while the pool runs changes neither the jobs nor the results.
+   */
   public async run(jobs: readonly Job[]): Promise<PoolRun<Result>> {
     if (this.jobs !== undefined) throw new Error("this pool has run; build a new pool for another list of jobs");
 
-    this.jobs = jobs;
+    const list = [...jobs];
+
+    this.jobs = list;
     this.runIn?.throwFailure();
 
-    const workers = Math.min(this.options.parallel, jobs.length);
+    const workers = Math.min(this.options.parallel, list.length);
+    const runIn = this.runIn;
 
-    await Promise.all(Array.from({ length: workers }, () => this.worker()));
+    await (runIn === undefined ? this.start(workers) : RunScope.enter(runIn, () => this.start(workers)));
 
     this.runIn?.throwFailure();
 
     if (this.thrown !== undefined) throw this.thrown.error;
 
-    return { results: this.complete(jobs), usage: this.tally, stopped: this.stopError };
+    return { results: this.complete(list), usage: this.tally, stopped: this.stopError };
+  }
+
+  private async start(workers: number): Promise<void> {
+    await Promise.all(Array.from({ length: workers }, () => this.worker()));
   }
 
   private halted(): boolean {
@@ -91,6 +105,14 @@ export class HarnessPool<Job, Result> {
   }
 
   private async one(job: Job, task: PoolTask): Promise<void> {
+    try {
+      await this.settle(job, task);
+    } finally {
+      this.tally.add(task.usage.calls);
+    }
+  }
+
+  private async settle(job: Job, task: PoolTask): Promise<void> {
     const { index } = task;
     const skip = this.skip();
 
@@ -106,8 +128,6 @@ export class HarnessPool<Job, Result> {
       if (this.runIn?.failure !== undefined) return;
 
       this.results[index] = this.work.failed(job, error, task);
-    } finally {
-      this.tally.add(task.usage.calls);
     }
   }
 
@@ -116,7 +136,11 @@ export class HarnessPool<Job, Result> {
 
     if (this.stopError !== undefined) return { kind: "stopped", error: this.stopError };
 
-    return this.options.now() >= this.options.deadline ? { kind: "deadline" } : undefined;
+    const now = this.options.now();
+
+    if (Number.isNaN(now)) throw new RangeError("the clock of a pool read NaN; a job starts only before the deadline");
+
+    return now >= this.options.deadline ? { kind: "deadline" } : undefined;
   }
 
   private complete(jobs: readonly Job[]): readonly Result[] {

@@ -200,6 +200,84 @@ describe("HarnessPool", () => {
     await expect(running).rejects.toBe(BrokenSource.FAILURE);
   });
 
+  test("the jobs run in the run of the options, not in the run that is open", async () => {
+    const given = noRun();
+    const open = noRun();
+    const seen: unknown[] = [];
+
+    const result = await RunScope.enter(open, () =>
+      pool(
+        async (job) => {
+          seen.push(RunScope.find());
+
+          await Bun.sleep(1);
+
+          seen.push(RunScope.find());
+
+          return job;
+        },
+        { run: given },
+      ).run(["a", "b"]),
+    );
+
+    expect(result.results).toEqual(["a", "b"]);
+    expect(seen).toHaveLength(4);
+    expect(seen.every((run) => run === given)).toBe(true);
+  });
+
+  test("a change to the list of jobs during the run changes neither the jobs nor the results", async () => {
+    const jobs = ["a", "b"];
+    const started: string[] = [];
+
+    const result = await pool(
+      async (job) => {
+        started.push(job);
+
+        if (job === "a") jobs.push("c");
+
+        return job;
+      },
+      { parallel: 1 },
+    ).run(jobs);
+
+    expect(started).toEqual(["a", "b"]);
+    expect(result.results).toEqual(["a", "b"]);
+  });
+
+  test("a clock that reads NaN stops the pool with a RangeError before any job starts", async () => {
+    const started: string[] = [];
+
+    const running = pool(
+      async (job) => {
+        started.push(job);
+
+        return job;
+      },
+      { deadline: 100, now: () => Number.NaN },
+    ).run(["a", "b"]);
+
+    await expect(running).rejects.toThrow(RangeError);
+    expect(started).toEqual([]);
+  });
+
+  test("sums the usage a skipped job adds to its task", async () => {
+    const result = await new HarnessPool<string, string>(
+      {
+        run: async (job) => job,
+        failed: (job) => job,
+        skipped: (job, why, task) => {
+          task.usage.add([usage(task.index + 1)]);
+
+          return skippedText(job, why);
+        },
+      },
+      options({ deadline: 0 }),
+    ).run(["a", "b"]);
+
+    expect(result.results).toEqual(["a: late", "b: late"]);
+    expect(result.usage.totals).toMatchObject({ inputTokens: 3, outputTokens: 2, calls: 2 });
+  });
+
   test("an error of failed itself ends the pool after the running jobs and is thrown", async () => {
     const mapping = new Error("failed broke");
     const started: string[] = [];

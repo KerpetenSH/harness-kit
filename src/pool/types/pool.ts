@@ -11,10 +11,11 @@ export interface PoolOptions {
    * its own limits.
    */
   readonly deadline: number;
+  /** The clock of the deadline. A reading of `NaN` stops the pool: `run` throws a `RangeError`. */
   readonly now: () => number;
   /**
-   * The run the jobs run in, whose build failure stops the pool; left out, the run that is open when the pool is
-   * built, if any.
+   * The run the jobs run in: the pool enters it for every job, and its build failure stops the pool. Left out, the run
+   * that is open when the pool is built, if any.
    */
   readonly run?: Run;
   /**
@@ -30,8 +31,8 @@ export interface PoolTask {
   /** The place of the job in the list, from 0. */
   readonly index: number;
   /**
-   * The usage of the job's model calls: the job adds its calls here, and the pool adds them to its total when the job
-   * ends, also when the job threw.
+   * The usage of the job's model calls: the job, or `skipped` for a job not started, adds its calls here, and the pool
+   * adds them to its total when the job ends or is passed over, also when the job threw.
    */
   readonly usage: UsageTally;
 }
