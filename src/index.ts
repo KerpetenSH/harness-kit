@@ -38,6 +38,8 @@ export { PermissionError } from "./permission/PermissionError.ts";
 export { PermissionGroupError } from "./permission/PermissionGroupError.ts";
 export { PermissionGroupSet } from "./permission/PermissionGroupSet.ts";
 export * from "./permission/types/permission.ts";
+export { HarnessPool } from "./pool/HarnessPool.ts";
+export * from "./pool/types/pool.ts";
 export { FlowHooks } from "./run/FlowHooks.ts";
 export { OnFlowStart } from "./run/OnFlowStart.decorator.ts";
 export { Run } from "./run/Run.ts";
