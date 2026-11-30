@@ -46,6 +46,8 @@ A class takes another through a field:
 
 A workflow opens a run. The run has a permission grant, the workflow's input as its values, and one instance of each run component.
 
+To run one harness over many jobs, a flow step builds a `HarnessPool` with `new`: at most `parallel` jobs at a time, one shared deadline, a result for every job in the order of the jobs, and the usage of all of them summed. A job that fails or starts too late gets an error result of its own and the others go on; a run component that cannot be built stops the pool.
+
 The doc comments in the source are the reference.
 
 ## An example
