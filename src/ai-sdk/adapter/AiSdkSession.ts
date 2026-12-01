@@ -27,7 +27,7 @@ import type {
   ToolPhaseHooks,
   ToolPhaseOutcome,
 } from "../../llm/types/llm.ts";
-import type { CacheMarker } from "../provider/types/provider.ts";
+import type { CacheMarker, EffortOptions, SessionIdentity } from "../provider/types/provider.ts";
 import type { CacheOptions, SessionOptions, ToolExecuteOptions, ToolOutputOptions } from "./types/adapter.ts";
 
 export class AiSdkSession implements LlmSession {
@@ -47,11 +47,13 @@ export class AiSdkSession implements LlmSession {
   private readonly options: SessionOptions;
   private readonly input: SessionInput;
   private readonly system: SystemModelMessage;
+  private readonly identity: SessionIdentity | undefined;
   private messages: ModelMessage[];
 
   public constructor(options: SessionOptions, input: SessionInput) {
     this.options = options;
     this.input = input;
+    this.identity = options.identity?.(crypto.randomUUID());
     this.system = { role: "system", content: input.instructions, ...AiSdkSession.marker(options.cache) };
     this.messages = [{ role: "user", content: input.context, ...AiSdkSession.marker(options.cache) }];
   }
@@ -127,12 +129,29 @@ export class AiSdkSession implements LlmSession {
     return copy;
   }
 
+  private static joined(
+    first: EffortOptions | undefined,
+    second: EffortOptions | undefined,
+  ): EffortOptions | undefined {
+    if (first === undefined) return second;
+    if (second === undefined) return first;
+
+    const joined: EffortOptions = { ...first };
+
+    for (const [provider, options] of Object.entries(second)) joined[provider] = { ...joined[provider], ...options };
+
+    return joined;
+  }
+
   private common() {
+    const providerOptions = AiSdkSession.joined(this.options.effort, this.identity?.providerOptions);
+
     return {
       model: this.options.model,
       ...(this.options.maxOutputTokens === undefined ? {} : { maxOutputTokens: this.options.maxOutputTokens }),
       maxRetries: this.options.maxRetries,
-      ...(this.options.effort === undefined ? {} : { providerOptions: this.options.effort }),
+      ...(this.identity === undefined ? {} : { headers: { ...this.identity.headers } }),
+      ...(providerOptions === undefined ? {} : { providerOptions }),
     };
   }
 

@@ -209,6 +209,7 @@ export abstract class HarnessBase<
                 input_tokens: call.inputTokens,
                 output_tokens: call.outputTokens,
                 cache_read_tokens: call.cacheReadTokens,
+                cache_write_tokens: call.cacheWriteTokens,
               });
 
               stepStart = end;
@@ -250,6 +251,8 @@ export abstract class HarnessBase<
       attempts: finalTotals.calls,
       input_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.inputTokens,
       output_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.outputTokens,
+      cache_read_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.cacheReadTokens,
+      cache_write_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.cacheWriteTokens,
     });
 
     const counts = { toolCalls: budget.toolCalls, steps, usage: usage.calls, totals: usage.totals };

@@ -1,5 +1,5 @@
 import type { LanguageModel } from "ai";
-import type { CacheMarker, Effort, EffortOptions, ModelSettings, Provider } from "./types/provider.ts";
+import type { CacheMarker, Effort, EffortOptions, ModelSettings, Provider, SessionIdentity } from "./types/provider.ts";
 
 export abstract class ProviderAdapter {
   public abstract readonly provider: Provider;
@@ -18,6 +18,15 @@ export abstract class ProviderAdapter {
   }
 
   public cacheMarker(_settings: ModelSettings): CacheMarker | undefined {
+    return undefined;
+  }
+
+  /**
+   * What every request of one session carries so that the provider can tell that session apart, such as a prompt
+   * cache key. `sessionId` is made by the session and stays the same for all of its requests. A provider that needs
+   * none returns `undefined`, and its requests stay as they are.
+   */
+  public sessionIdentity(_sessionId: string): SessionIdentity | undefined {
     return undefined;
   }
 

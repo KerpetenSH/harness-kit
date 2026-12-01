@@ -103,6 +103,8 @@ const SHAPES: Record<string, { fields: string[]; finalFields: string[]; step: un
 
 const requests: { path: string; body: Record<string, unknown> }[] = [];
 
+const headerLog: Record<string, string>[] = [];
+
 const globals = globalThis as Record<string, unknown>;
 
 const warnings = globals.AI_SDK_LOG_WARNINGS;
@@ -116,6 +118,7 @@ beforeAll(() => {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
+      headerLog.push(Object.fromEntries(request.headers.entries()));
       requests.push({ path: new URL(request.url).pathname, body: (await request.json()) as Record<string, unknown> });
 
       return Response.json(
@@ -149,6 +152,7 @@ async function bodies(
   effort: Effort | undefined,
 ): Promise<{ path: string; body: Record<string, unknown> }[]> {
   requests.length = 0;
+  headerLog.length = 0;
 
   const settings = {
     provider,
@@ -240,5 +244,30 @@ describe("effort", () => {
     const without = await bodies("openai", "default", "test-model", undefined);
 
     expect(await bodies("openai", "default", "test-model", "high")).toEqual(without);
+  });
+});
+
+describe("session identity", () => {
+  test("no provider but chatgpt names itself a session: no session-id or thread-id header and no prompt cache key", async () => {
+    for (const { provider, endpoint, model } of CASES) {
+      const sent = await bodies(provider, endpoint, model, undefined);
+
+      expect(sent).toHaveLength(2);
+      expect(headerLog).toHaveLength(2);
+
+      for (const { body } of sent) {
+        expect(Object.keys(body)).not.toContain("prompt_cache_key");
+        expect(Object.keys(body)).not.toContain("session_id");
+      }
+
+      for (const headers of headerLog) {
+        expect(Object.keys(headers)).not.toContain("session-id");
+        expect(Object.keys(headers)).not.toContain("thread-id");
+      }
+    }
+  });
+
+  test("the provider adapters other than chatgpt give a session nothing to carry", () => {
+    for (const adapter of Object.values(AiSdkAdapter.ADAPTERS)) expect(adapter.sessionIdentity("id-1")).toBeUndefined();
   });
 });

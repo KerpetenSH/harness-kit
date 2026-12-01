@@ -5,7 +5,7 @@ import {
 } from "@ai-sdk/openai";
 import { type LanguageModel, wrapLanguageModel } from "ai";
 import { ProviderAdapter } from "../provider/ProviderAdapter.ts";
-import type { Effort, EffortOptions, ModelSettings } from "../provider/types/provider.ts";
+import type { Effort, EffortOptions, ModelSettings, SessionIdentity } from "../provider/types/provider.ts";
 import { ChatGptError } from "./ChatGptError.ts";
 import { ChatGptStream } from "./ChatGptStream.ts";
 import type {
@@ -25,6 +25,8 @@ import type {
  * and handed back as that answer. The request leaves out `max_output_tokens` and the sampling settings, which plan
  * usage does not accept, sends the system text as a developer message and puts the function tools in one
  * namespace. The output schema is sent without strict mode, which refuses a schema that has an optional field.
+ * Every request of one session carries the session's id as `prompt_cache_key` and in the `session-id` and
+ * `thread-id` headers, as Codex sends them, so that the requests of a session reach the prompt cache it wrote.
  *
  * The first plan usage refusal or token failure stops the adapter, whether it answers a model request or the model
  * list: every later request of every model it made and every later model list throws the same error without reaching
@@ -61,6 +63,13 @@ export class ChatGptAdapter extends ProviderAdapter {
   public override effortOptions(effort: Effort): EffortOptions {
     return {
       openai: { reasoningEffort: effort, reasoningSummary: null } satisfies OpenAILanguageModelResponsesOptions,
+    };
+  }
+
+  public override sessionIdentity(sessionId: string): SessionIdentity {
+    return {
+      headers: { "session-id": sessionId, "thread-id": sessionId },
+      providerOptions: { openai: { promptCacheKey: sessionId } satisfies OpenAIResponsesProviderOptions },
     };
   }
 

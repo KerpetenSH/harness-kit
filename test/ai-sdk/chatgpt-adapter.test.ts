@@ -233,8 +233,6 @@ describe("ChatGptAdapter", () => {
       expect(roles[0]).toBe("developer");
       expect(headers.authorization).toBe(`Bearer ${TOKEN}`);
       expect(Object.keys(headers)).not.toContain("originator");
-      expect(Object.keys(headers)).not.toContain("session-id");
-      expect(Object.keys(headers)).not.toContain("thread-id");
       expect(Object.keys(headers)).not.toContain("chatgpt-account-id");
     }
 
@@ -249,6 +247,55 @@ describe("ChatGptAdapter", () => {
     expect(seen[0]?.body.include).toEqual(["reasoning.encrypted_content"]);
     expect(replayed).toContain("call_1");
     expect(tokenCalls).toBe(3);
+  });
+
+  test("every request of one session carries the same id as prompt_cache_key and in the session-id and thread-id headers", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents("looked")));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(INPUT);
+
+    await session.runTools(hooks(), signal());
+    await session.finalize("answer now", OUTPUT, signal());
+
+    expect(seen).toHaveLength(3);
+
+    const key = seen[0]?.body.prompt_cache_key;
+
+    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+    for (const { body, headers } of seen) {
+      expect(body.prompt_cache_key).toBe(key as string);
+      expect(headers["session-id"]).toBe(key as string);
+      expect(headers["thread-id"]).toBe(key as string);
+    }
+  });
+
+  test("two sessions of one adapter carry different ids, and the effort still reaches the request", async () => {
+    const plan = adapter();
+
+    const effortClient = AiSdkAdapter.fromSettings(
+      { provider: "chatgpt", model: "gpt-6.1-sol", apiKey: "", zdr: false, effort: "high", maxRetries: 0 },
+      plan,
+    );
+
+    script(sse(textEvents("first")));
+    script(sse(textEvents("second")));
+
+    await effortClient.start(INPUT).runTools(hooks(), signal());
+    await effortClient.start(INPUT).runTools(hooks(), signal());
+
+    expect(seen).toHaveLength(2);
+
+    const [first, second] = seen;
+
+    expect(first?.body.prompt_cache_key).toBe(first?.headers["session-id"] as string);
+    expect(second?.body.prompt_cache_key).toBe(second?.headers["session-id"] as string);
+    expect(first?.body.prompt_cache_key).not.toBe(second?.body.prompt_cache_key as string);
+    expect(first?.headers["thread-id"]).not.toBe(second?.headers["thread-id"] as string);
+
+    for (const request of seen) expect(request.body.reasoning).toMatchObject({ effort: "high" });
   });
 
   test("a plan limit in the middle of the stream stops the adapter and no later request goes out", async () => {

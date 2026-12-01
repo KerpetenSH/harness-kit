@@ -377,6 +377,56 @@ describe("progress lines", () => {
     ]);
   });
 
+  test("the model step and final answer lines hold the cache read and cache write tokens", async () => {
+    const mock = mockClient([
+      [{ toolCalls: [read("a.ts")] }, { input: 900, output: 20, cacheRead: 0, cacheWrite: 800 }],
+      [{ text: "done" }, { input: 950, output: 5, cacheRead: 896, cacheWrite: 0 }],
+      [{ text: '{"n":1}' }, { input: 1000, output: 8, cacheRead: 768, cacheWrite: 128 }],
+    ]);
+
+    const captured = capturingLogger();
+
+    await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log: captured.log,
+    });
+
+    const timed = captured.lines.filter((line) => line.message === "model step" || line.message === "final answer");
+
+    expect(timed.map((line) => [line.message, line.fields.cache_read_tokens, line.fields.cache_write_tokens])).toEqual([
+      ["model step", 0, 800],
+      ["model step", 896, 0],
+      ["final answer", 768, 128],
+    ]);
+  });
+
+  test("the final answer line leaves the cache tokens out when the usage of an attempt is not known", async () => {
+    const mock = mockClient([
+      { text: "done" },
+      [{ text: "not json" }, { cacheRead: 100, cacheWrite: 5 }],
+      [{ text: '{"n":1}' }, { input: 1000, output: 8, cacheRead: 768, cacheWrite: 128 }],
+    ]);
+
+    const captured = capturingLogger();
+
+    await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log: captured.log,
+    });
+
+    const final = captured.lines.find((line) => line.message === "final answer");
+
+    expect(final?.fields).toMatchObject({ attempts: 2, input_tokens: undefined });
+    expect(final?.fields.cache_read_tokens).toBeUndefined();
+    expect(final?.fields.cache_write_tokens).toBeUndefined();
+  });
+
   test("a model step line holds the time since the step before it, and the final answer line its own time", async () => {
     let clock = 0;
 

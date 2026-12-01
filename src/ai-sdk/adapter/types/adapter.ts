@@ -1,6 +1,12 @@
 import type { LanguageModel } from "ai";
 import type { LlmToolResult } from "../../../llm/types/llm.ts";
-import type { CacheMarker, EffortOptions, ModelSettings, Provider } from "../../provider/types/provider.ts";
+import type {
+  CacheMarker,
+  EffortOptions,
+  ModelSettings,
+  Provider,
+  SessionIdentitySource,
+} from "../../provider/types/provider.ts";
 
 export interface AiSdkAdapterOptions {
   readonly model: Exclude<LanguageModel, string>;
@@ -10,6 +16,11 @@ export interface AiSdkAdapterOptions {
   readonly cache?: CacheMarker;
   readonly effort?: EffortOptions;
   readonly maxRetries?: number;
+  /**
+   * Makes what every request of a session carries from the id the session makes for itself; without it nothing is
+   * added. `AiSdkAdapter.fromSettings` sets it to the provider adapter's `sessionIdentity`.
+   */
+  readonly identity?: SessionIdentitySource;
 }
 
 export interface AiSdkSettings extends ModelSettings {
@@ -22,6 +33,7 @@ export interface SessionOptions {
   readonly cache: CacheMarker | undefined;
   readonly effort: EffortOptions | undefined;
   readonly maxRetries: number;
+  readonly identity: SessionIdentitySource | undefined;
 }
 
 export interface CacheOptions {
