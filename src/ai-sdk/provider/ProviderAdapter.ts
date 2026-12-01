@@ -33,8 +33,10 @@ export abstract class ProviderAdapter {
   /**
    * Whether every request of a session sends the final answer's output format, from the first tool step on. The final
    * answer then changes no part of the request that the provider's prompt cache keys on, and reads the prefix the tool
-   * steps wrote. Only for an API that keys its cache on the output format and lets the model call tools while a format
-   * is set, as the OpenAI Responses API does. `false` unless a provider adapter says otherwise.
+   * steps wrote, and the text the model ends the tool phase with is in the answer's format, so the session offers it
+   * as the answer (`LlmSession.closingAnswer`) and a fitting one needs no final call. Only for an API that keys its
+   * cache on the output format and lets the model call tools while a format is set, as the OpenAI Responses API does.
+   * `false` unless a provider adapter says otherwise.
    */
   public formatOnEveryCall(_settings: ModelSettings): boolean {
     return false;

@@ -1,4 +1,4 @@
-import type { LanguageModel } from "ai";
+import type { LanguageModel, StepResult, ToolSet } from "ai";
 import type { LlmToolResult } from "../../../llm/types/llm.ts";
 import type {
   CacheMarker,
@@ -23,8 +23,9 @@ export interface AiSdkAdapterOptions {
   readonly identity?: SessionIdentitySource;
   /**
    * Whether every request of a session sends the final answer's output format from the first tool step on, when the
-   * session knows it at the start (`SessionInput.output`). `false` unless set; `AiSdkAdapter.fromSettings` sets it to
-   * the provider adapter's `formatOnEveryCall`.
+   * session knows it at the start (`SessionInput.output`); the session then offers the text the model ends the tool
+   * phase with as the answer (`closingAnswer`). `false` unless set; `AiSdkAdapter.fromSettings` sets it to the provider
+   * adapter's `formatOnEveryCall`.
    */
   readonly formatOnEveryCall?: boolean;
 }
@@ -53,4 +54,10 @@ export interface ToolExecuteOptions {
 
 export interface ToolOutputOptions {
   output: LlmToolResult;
+}
+
+/** The text the model ended the tool phase with, as the final call would read it, and the step that wrote it. */
+export interface ClosingStep {
+  readonly text: string;
+  readonly step: StepResult<ToolSet>;
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { AiSdkAdapter, ChatGptAdapter, ChatGptError } from "../../src/ai-sdk/index.ts";
-import type { ToolPhaseHooks } from "../../src/index.ts";
+import type { LlmSession, ToolPhaseHooks } from "../../src/index.ts";
 
 const TOKEN = "fake-access-token-for-tests-1";
 
@@ -112,6 +112,12 @@ function toolCallEvents() {
     },
     completed(),
   ];
+}
+
+function closingOf(session: LlmSession) {
+  if (session.closingAnswer === undefined) throw new Error("the session has no closingAnswer");
+
+  return session.closingAnswer(OUTPUT);
 }
 
 function withoutTurn(body: Record<string, unknown>): Record<string, unknown> {
@@ -374,6 +380,66 @@ describe("ChatGptAdapter", () => {
     await session.finalize("answer now", OUTPUT, signal());
 
     expect(seen.map((request) => "text" in request.body)).toEqual([false, false, true]);
+  });
+
+  test("the text a session ends its tool phase with is read as the final answer is read, without a final call", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(WITH_OUTPUT);
+
+    expect(await session.runTools(hooks(), signal())).toEqual({ ok: true, steps: 2 });
+
+    expect(await closingOf(session)).toMatchObject({
+      ok: true,
+      value: { n: 3 },
+      usage: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0 },
+    });
+
+    expect(seen).toHaveLength(2);
+  });
+
+  test("a closing text that is no JSON or does not fit the schema is no answer, with the error the final call would give", async () => {
+    for (const [text, error] of [
+      ["looked around", "could not parse"],
+      ['{"n":"x"}', "did not match schema"],
+    ]) {
+      script(sse(textEvents(text ?? "")));
+
+      const session = client(adapter()).start(WITH_OUTPUT);
+
+      await session.runTools(hooks(), signal());
+
+      const closing = await closingOf(session);
+
+      expect(closing).toMatchObject({ ok: false, usage: { inputTokens: 7, outputTokens: 3 } });
+      expect(closing?.ok === false ? closing.error : "").toContain(error ?? "");
+    }
+  });
+
+  test("there is no closing answer after a tool phase that stopped after a tool step or failed, or in a session that sends no format on its tool steps", async () => {
+    script(sse(toolCallEvents()));
+
+    const stopped = client(adapter()).start(WITH_OUTPUT);
+
+    await stopped.runTools({ ...hooks(), shouldStop: () => true }, signal());
+
+    expect(await closingOf(stopped)).toBeUndefined();
+
+    script(sse(textEvents('{"n":3}', null)));
+
+    const failed = client(adapter()).start(WITH_OUTPUT);
+
+    expect(await failed.runTools(hooks(), signal())).toMatchObject({ ok: false });
+    expect(await closingOf(failed)).toBeUndefined();
+
+    script(sse(textEvents('{"n":3}')));
+
+    const plain = client(adapter()).start(INPUT);
+
+    await plain.runTools(hooks(), signal());
+
+    expect(await closingOf(plain)).toBeUndefined();
   });
 
   test("two sessions of one adapter carry different ids, and the effort still reaches the request", async () => {
