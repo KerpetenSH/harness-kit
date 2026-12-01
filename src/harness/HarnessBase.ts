@@ -41,7 +41,8 @@ import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpe
  * error, that text is checked against `output` the same way and, when it fits, is the answer. When it does not fit,
  * `closing step is no answer` is logged with the error and the final call is made as usual. The `final answer` log
  * line says which way the answer came in `source` (`closing_step` or `final_call`); for `closing_step` its `attempts`
- * is 1 and its token fields are those of the closing step, which the run's usage counts once, as a model step.
+ * is 1 and its token fields are those of the closing step, which the run's usage counts once, as a model step. A
+ * session without `closingAnswer`, such as a wrapper that does not forward it, is refused before the first model call.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -103,7 +104,7 @@ export abstract class HarnessBase<
     budget: Budget,
     log: HarnessLogger,
   ): Promise<FinalAnswer<Output>> {
-    const closing = reason === undefined ? await session.closingAnswer?.(this.output) : undefined;
+    const closing = reason === undefined ? await session.closingAnswer(this.output) : undefined;
 
     if (closing?.ok === true) {
       return { source: "closing_step", outcome: { ok: true, value: closing.value, usage: [closing.usage] } };
@@ -146,6 +147,13 @@ export abstract class HarnessBase<
     const budget = new Budget(limits, now);
     const usage = new UsageTally();
     const session = llm.start({ instructions, context, tools: toolbox.specs, output: this.output });
+
+    if (typeof session.closingAnswer !== "function") {
+      throw new Error(
+        `the session of the model client ${llm.provider}/${llm.model} has no closingAnswer; a session that wraps another must forward it`,
+      );
+    }
+
     let reason: PartialReason | undefined = budget.beforeStep();
     let error: string | undefined;
     let thrown: RunFailure | undefined;

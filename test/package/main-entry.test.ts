@@ -35,6 +35,7 @@ test("the main entry alone runs the example with a hand-written model adapter", 
 
         return { ok: true, steps: 1 };
       },
+      closingAnswer: async () => undefined,
       finalize: async (_request, output) => ({
         ok: true,
         value: output.parse({ summary: `The file says: ${String(read[0])}` }),

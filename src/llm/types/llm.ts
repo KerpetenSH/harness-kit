@@ -79,10 +79,12 @@ export interface LlmSession {
    * on every tool step and the last `runTools` ended because the model answered with text instead of calling a tool.
    * `undefined` in every other case: no format on the tool steps, a tool phase that a stop condition, an error or an
    * abort ended, or a last step that called a tool or wrote no text. A valid answer replaces the final call; an
-   * invalid one is reported with its error, and the caller then makes the final call. A session without this method
-   * always gets the final call.
+   * invalid one is reported with its error, and the caller then makes the final call. Required, so that a session
+   * that wraps another cannot lose the closing answer by leaving the method out: a wrapper forwards it to the session
+   * it wraps, and a session that never offers one returns `undefined`. `HarnessBase` refuses a session without it
+   * before the first model call.
    */
-  closingAnswer?<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined>;
+  closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined>;
 }
 
 export interface LlmAdapter {

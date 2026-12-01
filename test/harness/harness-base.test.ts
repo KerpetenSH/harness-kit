@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import type { z } from "zod";
 import { AiSdkAdapter } from "../../src/ai-sdk/index.ts";
 import { Budget } from "../../src/budget/Budget.ts";
-import { type CallUsage, type LlmAdapter, type LlmSession, Run } from "../../src/index.ts";
+import { type CallUsage, type LlmAdapter, type LlmSession, Run, type ToolPhaseHooks } from "../../src/index.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
 import {
   bodies,
@@ -17,6 +18,7 @@ import {
   toolAnswers,
 } from "../harness-kit-utils.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
+import { RecordingSession } from "./RecordingSession.ts";
 import { TestHarness } from "./TestHarness.ts";
 
 const read = (path: string) => ({ name: "read_file", input: { path } });
@@ -49,6 +51,10 @@ async function answered(llm: LlmAdapter, limitOverrides = {}) {
   });
 
   return { result, lines: captured.lines };
+}
+
+function wrapped(inner: LlmAdapter, wrap: (session: LlmSession) => LlmSession): LlmAdapter {
+  return { provider: inner.provider, model: inner.model, start: (input) => wrap(inner.start(input)) };
 }
 
 function fakeSession(runTools: LlmSession["runTools"], asked: { closing: number; final: number }): LlmAdapter {
@@ -553,6 +559,50 @@ describe("answer from the closing step", () => {
     expect(asked).toEqual({ closing: 1, final: 0 });
     expect(result.value).toEqual({ n: 1 });
     expect(result.usage).toEqual([]);
+  });
+
+  test("a wrapping session that does not forward closingAnswer is refused before the first model call", async () => {
+    const { scripted, llm } = formatted([{ toolCalls: [read("a.ts")] }, { text: '{"n":5}' }, { text: '{"n":6}' }]);
+
+    const forgetful = wrapped(
+      llm,
+      (inner) =>
+        ({
+          runTools: (hooks: ToolPhaseHooks, signal: AbortSignal) => inner.runTools(hooks, signal),
+          finalize: <T>(request: string, output: z.ZodType<T>, signal: AbortSignal) =>
+            inner.finalize(request, output, signal),
+        }) as unknown as LlmSession,
+    );
+
+    await expect(answered(forgetful)).rejects.toThrow(
+      "the session of the model client openai/m has no closingAnswer; a session that wraps another must forward it",
+    );
+
+    expect(scripted.calls).toHaveLength(0);
+  });
+
+  test("a recording wrapper that forwards closingAnswer gets the closing step answer and records every call once", async () => {
+    const { scripted, llm } = formatted([
+      [{ toolCalls: [read("a.ts")] }, { input: 900, output: 20 }],
+      [{ text: '{"n":5}' }, { input: 950, output: 7 }],
+    ]);
+
+    const sessions: RecordingSession[] = [];
+
+    const recording = wrapped(llm, (inner) => {
+      const session = new RecordingSession(inner);
+
+      sessions.push(session);
+
+      return session;
+    });
+
+    const { result, lines } = await answered(recording);
+
+    expect(result.value).toEqual({ n: 5 });
+    expect(scripted.calls).toHaveLength(2);
+    expect(lines.find((line) => line.message === "final answer")?.fields.source).toBe("closing_step");
+    expect(sessions[0]?.usage).toEqual([...result.usage]);
   });
 
   test("without formatOnEveryCall a closing text that fits is not taken: the final call is made as before", async () => {

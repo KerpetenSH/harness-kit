@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { AiSdkAdapter, ChatGptAdapter, ChatGptError } from "../../src/ai-sdk/index.ts";
-import type { LlmSession, ToolPhaseHooks } from "../../src/index.ts";
+import type { ToolPhaseHooks } from "../../src/index.ts";
 
 const TOKEN = "fake-access-token-for-tests-1";
 
@@ -112,12 +112,6 @@ function toolCallEvents() {
     },
     completed(),
   ];
-}
-
-function closingOf(session: LlmSession) {
-  if (session.closingAnswer === undefined) throw new Error("the session has no closingAnswer");
-
-  return session.closingAnswer(OUTPUT);
 }
 
 function withoutTurn(body: Record<string, unknown>): Record<string, unknown> {
@@ -390,7 +384,7 @@ describe("ChatGptAdapter", () => {
 
     expect(await session.runTools(hooks(), signal())).toEqual({ ok: true, steps: 2 });
 
-    expect(await closingOf(session)).toMatchObject({
+    expect(await session.closingAnswer(OUTPUT)).toMatchObject({
       ok: true,
       value: { n: 3 },
       usage: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0 },
@@ -410,7 +404,7 @@ describe("ChatGptAdapter", () => {
 
       await session.runTools(hooks(), signal());
 
-      const closing = await closingOf(session);
+      const closing = await session.closingAnswer(OUTPUT);
 
       expect(closing).toMatchObject({ ok: false, usage: { inputTokens: 7, outputTokens: 3 } });
       expect(closing?.ok === false ? closing.error : "").toContain(error ?? "");
@@ -424,14 +418,14 @@ describe("ChatGptAdapter", () => {
 
     await stopped.runTools({ ...hooks(), shouldStop: () => true }, signal());
 
-    expect(await closingOf(stopped)).toBeUndefined();
+    expect(await stopped.closingAnswer(OUTPUT)).toBeUndefined();
 
     script(sse(textEvents('{"n":3}', null)));
 
     const failed = client(adapter()).start(WITH_OUTPUT);
 
     expect(await failed.runTools(hooks(), signal())).toMatchObject({ ok: false });
-    expect(await closingOf(failed)).toBeUndefined();
+    expect(await failed.closingAnswer(OUTPUT)).toBeUndefined();
 
     script(sse(textEvents('{"n":3}')));
 
@@ -439,7 +433,7 @@ describe("ChatGptAdapter", () => {
 
     await plain.runTools(hooks(), signal());
 
-    expect(await closingOf(plain)).toBeUndefined();
+    expect(await plain.closingAnswer(OUTPUT)).toBeUndefined();
   });
 
   test("two sessions of one adapter carry different ids, and the effort still reaches the request", async () => {
