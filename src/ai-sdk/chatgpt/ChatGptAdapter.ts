@@ -26,7 +26,8 @@ import type {
  * usage does not accept, sends the system text as a developer message and puts the function tools in one
  * namespace. The output schema is sent without strict mode, which refuses a schema that has an optional field.
  * Every request of one session carries the session's id as `prompt_cache_key` and in the `session-id` and
- * `thread-id` headers, as Codex sends them, so that the requests of a session reach the prompt cache it wrote.
+ * `thread-id` headers, as Codex sends them, so that the requests of a session reach the prompt cache it wrote. Every
+ * request of a session also carries the final answer's output format, so that the final answer keeps the cached prefix.
  *
  * The first plan usage refusal or token failure stops the adapter, whether it answers a model request or the model
  * list: every later request of every model it made and every later model list throws the same error without reaching
@@ -64,6 +65,10 @@ export class ChatGptAdapter extends ProviderAdapter {
     return {
       openai: { reasoningEffort: effort, reasoningSummary: null } satisfies OpenAILanguageModelResponsesOptions,
     };
+  }
+
+  public override formatOnEveryCall(_settings: ModelSettings): boolean {
+    return true;
   }
 
   public override sessionIdentity(sessionId: string): SessionIdentity {

@@ -53,6 +53,12 @@ export interface SessionInput {
   readonly instructions: string;
   readonly context: string;
   readonly tools: readonly ToolSpec[];
+  /**
+   * The schema of the final answer, the same one `finalize` gets later. A session whose provider keeps the output
+   * format in its prompt cache key sends it on every call, from the first tool step, so that the final answer reads
+   * the cached prefix of the tool steps. Without it the tool steps send no format.
+   */
+  readonly output?: z.ZodType<unknown>;
 }
 
 export interface LlmSession {

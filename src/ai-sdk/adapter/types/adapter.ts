@@ -21,6 +21,12 @@ export interface AiSdkAdapterOptions {
    * added. `AiSdkAdapter.fromSettings` sets it to the provider adapter's `sessionIdentity`.
    */
   readonly identity?: SessionIdentitySource;
+  /**
+   * Whether every request of a session sends the final answer's output format from the first tool step on, when the
+   * session knows it at the start (`SessionInput.output`). `false` unless set; `AiSdkAdapter.fromSettings` sets it to
+   * the provider adapter's `formatOnEveryCall`.
+   */
+  readonly formatOnEveryCall?: boolean;
 }
 
 export interface AiSdkSettings extends ModelSettings {
@@ -34,6 +40,7 @@ export interface SessionOptions {
   readonly effort: EffortOptions | undefined;
   readonly maxRetries: number;
   readonly identity: SessionIdentitySource | undefined;
+  readonly formatOnEveryCall: boolean;
 }
 
 export interface CacheOptions {

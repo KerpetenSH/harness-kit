@@ -18,6 +18,8 @@ const INPUT = {
   tools: [{ name: "read_file", description: "read a file", input: z.object({ path: z.string() }), uses: [] }],
 };
 
+const OUTPUT = z.strictObject({ n: z.int() });
+
 const HOOKS: ToolPhaseHooks = {
   runTool: async (call) => ({ id: call.id, name: call.name, output: null, isError: false }),
   shouldStop: () => true,
@@ -150,6 +152,7 @@ async function bodies(
   endpoint: "base_url" | "default",
   model: string,
   effort: Effort | undefined,
+  withOutput = false,
 ): Promise<{ path: string; body: Record<string, unknown> }[]> {
   requests.length = 0;
   headerLog.length = 0;
@@ -170,10 +173,10 @@ async function bodies(
       ? AiSdkAdapter.fromSettings(settings)
       : AiSdkAdapter.fromSettings(settings, providerAdapter(provider));
 
-  const session = client.start(INPUT);
+  const session = client.start(withOutput ? { ...INPUT, output: OUTPUT } : INPUT);
 
   await session.runTools(HOOKS, new AbortController().signal);
-  await session.finalize("report", z.strictObject({ n: z.int() }), new AbortController().signal);
+  await session.finalize("report", OUTPUT, new AbortController().signal);
 
   return [...requests];
 }
@@ -269,5 +272,40 @@ describe("session identity", () => {
 
   test("the provider adapters other than chatgpt give a session nothing to carry", () => {
     for (const adapter of Object.values(AiSdkAdapter.ADAPTERS)) expect(adapter.sessionIdentity("id-1")).toBeUndefined();
+  });
+});
+
+describe("output format on every call", () => {
+  test("only chatgpt and openai on its default endpoint, the Responses API, send the format on every call", () => {
+    const settings = { provider: "openai" as const, model: "m", apiKey: "k", zdr: false };
+
+    expect(new OpenAiAdapter().formatOnEveryCall(settings)).toBe(true);
+    expect(new OpenAiAdapter().formatOnEveryCall({ ...settings, baseUrl: url() })).toBe(false);
+    expect(new AnthropicAdapter().formatOnEveryCall({ ...settings, provider: "anthropic" })).toBe(false);
+    expect(new OpenRouterAdapter().formatOnEveryCall({ ...settings, provider: "openrouter" })).toBe(false);
+  });
+
+  test("openai default endpoint: with the output at the start, the tool step sends the final answer's text format and differs from the final answer only in input and tool_choice", async () => {
+    const [step, final] = await bodies("openai", "default", "gpt-5.1", "high", true);
+    const { input: stepInput, tool_choice: stepChoice, ...stepRest } = step?.body ?? {};
+    const { input: finalInput, tool_choice: finalChoice, ...finalRest } = final?.body ?? {};
+
+    expect(step?.path).toBe("/v1/responses");
+    expect(final?.body.text).toMatchObject({ format: { type: "json_schema", strict: true, name: "response" } });
+    expect(stepRest).toEqual(finalRest);
+    expect((finalInput as unknown[]).slice(0, (stepInput as unknown[]).length)).toEqual(stepInput as unknown[]);
+    expect([stepChoice, finalChoice]).toEqual(["auto", "none"]);
+  });
+
+  test("the other providers send the same requests whether or not the session knows its output at the start", async () => {
+    for (const { provider, endpoint, model } of CASES) {
+      if (provider === "openai" && endpoint === "default") continue;
+
+      const without = await bodies(provider, endpoint, model, undefined);
+
+      expect(await bodies(provider, endpoint, model, undefined, true)).toEqual(without);
+      expect(without[0]?.body).not.toHaveProperty("text");
+      expect(without[0]?.body).not.toHaveProperty("response_format");
+    }
   });
 });

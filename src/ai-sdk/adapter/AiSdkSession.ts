@@ -129,6 +129,14 @@ export class AiSdkSession implements LlmSession {
     return copy;
   }
 
+  /**
+   * Sends the response format of `schema` but reads the answer as plain text, so that a tool step carries the final
+   * answer's format and still never fails on the text it ends with.
+   */
+  private static formatOnly(schema: z.ZodType<unknown>): Output.Output<string, string, never> {
+    return { ...Output.text(), responseFormat: Output.object({ schema }).responseFormat };
+  }
+
   private static joined(
     first: EffortOptions | undefined,
     second: EffortOptions | undefined,
@@ -155,11 +163,18 @@ export class AiSdkSession implements LlmSession {
     };
   }
 
+  private stepOutput() {
+    const schema = this.input.output;
+
+    return this.options.formatOnEveryCall && schema !== undefined ? { output: AiSdkSession.formatOnly(schema) } : {};
+  }
+
   public async runTools(hooks: ToolPhaseHooks, signal: AbortSignal): Promise<ToolPhaseOutcome> {
     let steps = 0;
 
     const agent = new ToolLoopAgent({
       ...this.common(),
+      ...this.stepOutput(),
       instructions: this.system,
       tools: AiSdkSession.toolSet(this.input, hooks),
       toolChoice: "auto",

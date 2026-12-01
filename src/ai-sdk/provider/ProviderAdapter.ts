@@ -30,6 +30,16 @@ export abstract class ProviderAdapter {
     return undefined;
   }
 
+  /**
+   * Whether every request of a session sends the final answer's output format, from the first tool step on. The final
+   * answer then changes no part of the request that the provider's prompt cache keys on, and reads the prefix the tool
+   * steps wrote. Only for an API that keys its cache on the output format and lets the model call tools while a format
+   * is set, as the OpenAI Responses API does. `false` unless a provider adapter says otherwise.
+   */
+  public formatOnEveryCall(_settings: ModelSettings): boolean {
+    return false;
+  }
+
   public abstract effortOptions(effort: Effort): EffortOptions;
 
   protected abstract create(settings: ModelSettings, baseURL: string): Exclude<LanguageModel, string>;

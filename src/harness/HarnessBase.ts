@@ -118,7 +118,7 @@ export abstract class HarnessBase<
     const context = this.context(request, options);
     const budget = new Budget(limits, now);
     const usage = new UsageTally();
-    const session = llm.start({ instructions, context, tools: toolbox.specs });
+    const session = llm.start({ instructions, context, tools: toolbox.specs, output: this.output });
     let reason: PartialReason | undefined = budget.beforeStep();
     let error: string | undefined;
     let thrown: RunFailure | undefined;

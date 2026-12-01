@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { AiSdkAdapter } from "../../src/ai-sdk/index.ts";
 import { Budget } from "../../src/budget/Budget.ts";
 import { Run } from "../../src/index.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
@@ -11,6 +12,7 @@ import {
   noRun,
   promptText,
   resetRecords,
+  scriptedModel,
   spyToolbox,
   toolAnswers,
 } from "../harness-kit-utils.ts";
@@ -309,6 +311,50 @@ describe("agent loop", () => {
     const { result } = run([{ text: "done" }, { text: "{}" }, { text: "[]" }]);
 
     expect(await result).toMatchObject({ value: undefined, partialReason: "model_error" });
+  });
+});
+
+describe("output format on every call", () => {
+  test("the harness gives the session its output: every call sends the final answer's format and the answer is still checked three times", async () => {
+    const scripted = scriptedModel([
+      { toolCalls: [read("a.ts")] },
+      { text: "done" },
+      { text: "{}" },
+      { text: '{"n":4}' },
+    ]);
+
+    const llm = new AiSdkAdapter({
+      model: scripted.model,
+      provider: "openai",
+      modelId: "m",
+      maxRetries: 0,
+      formatOnEveryCall: true,
+    });
+
+    const r = await new TestHarness().run("request", { llm, run: noRun(), limits: limits(), now: () => 0, log });
+
+    expect(r).toMatchObject({ value: { n: 4 }, partialReason: undefined, steps: 2 });
+    expect(scripted.calls).toHaveLength(4);
+
+    const format = scripted.calls[3]?.responseFormat;
+
+    expect(format).toMatchObject({ type: "json", schema: { type: "object" } });
+
+    for (const call of scripted.calls) expect(call.responseFormat).toEqual(format);
+
+    expect(scripted.calls.map((call) => call.toolChoice)).toEqual([
+      { type: "auto" },
+      { type: "auto" },
+      { type: "none" },
+      { type: "none" },
+    ]);
+  });
+
+  test("without formatOnEveryCall the tool steps send no format and only the final answer does", async () => {
+    const { result, mock } = run([{ toolCalls: [read("a.ts")] }, { text: "done" }, { text: '{"n":1}' }]);
+
+    expect(await result).toMatchObject({ value: { n: 1 } });
+    expect(mock.calls.map((call) => call.responseFormat?.type)).toEqual([undefined, undefined, "json"]);
   });
 });
 
