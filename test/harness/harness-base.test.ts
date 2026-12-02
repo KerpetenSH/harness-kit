@@ -737,6 +737,17 @@ describe("answer book", () => {
     });
   });
 
+  test("a model step that fails ends the tool phase: the run keeps what the book holds, or ends without a value and with the step's error", async () => {
+    const kept = await booked([{ toolCalls: [{ name: "add", input: { n: 4 } }] }, { error: new Error("overloaded") }]);
+
+    expect(kept.result).toMatchObject({ value: { n: 4 }, partialReason: "model_error", error: "overloaded" });
+    expect(kept.mock.calls.length).toBe(2);
+
+    const empty = await booked([{ error: new Error("overloaded") }]);
+
+    expect(empty.result).toMatchObject({ value: undefined, partialReason: "model_error", error: "overloaded" });
+  });
+
   test("an answer tool named like one of the harness's tools is refused before the first model call", async () => {
     const run = booked([{ text: "done" }], {}, "read_file");
 

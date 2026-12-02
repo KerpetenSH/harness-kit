@@ -51,7 +51,8 @@ import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpe
  * When the tool call budget runs out, the model gets one more step, in which only the book's tools run, so that it can
  * write what it has; a time budget that runs out or a model step that fails ends the tool phase at once. The answer is
  * what the book holds then, checked against `output`: the run's `partialReason` says when it was cut short, and a book
- * that holds no answer ends the run without a value.
+ * that holds no answer ends the run without a value. The run's `error` is then the failed model step's error, when a
+ * step failed, and otherwise says that the book holds no answer.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -386,7 +387,7 @@ export abstract class HarnessBase<
       return {
         value: undefined,
         partialReason: reason ?? (final.kind === "aborted" ? "time_budget" : "model_error"),
-        error: final.error,
+        error: answer.source === "answer_tools" ? (error ?? final.error) : final.error,
         ...counts,
       };
     }
