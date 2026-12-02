@@ -56,7 +56,7 @@ export class AiSdkAdapter implements LlmAdapter {
       ...(cache === undefined ? {} : { cache }),
       ...(settings.effort === undefined ? {} : { effort: adapter.effortOptions(settings.effort) }),
       ...(settings.maxRetries === undefined ? {} : { maxRetries: settings.maxRetries }),
-      identity: (sessionId) => adapter.sessionIdentity(sessionId),
+      identity: (sessionId) => adapter.sessionIdentity(sessionId, settings),
       formatOnEveryCall: adapter.formatOnEveryCall(settings),
     });
   }

@@ -23,10 +23,10 @@ export abstract class ProviderAdapter {
 
   /**
    * What every request of one session carries so that the provider can tell that session apart, such as a prompt
-   * cache key. `sessionId` is made by the session and stays the same for all of its requests. A provider that needs
-   * none returns `undefined`, and its requests stay as they are.
+   * cache key. `sessionId` is made by the session and stays the same for all of its requests; `settings` are those the
+   * session's model was made with. A provider that needs none returns `undefined`, and its requests stay as they are.
    */
-  public sessionIdentity(_sessionId: string): SessionIdentity | undefined {
+  public sessionIdentity(_sessionId: string, _settings: ModelSettings): SessionIdentity | undefined {
     return undefined;
   }
 
