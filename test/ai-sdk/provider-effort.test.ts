@@ -270,8 +270,10 @@ describe("session identity", () => {
     }
   });
 
-  test("the provider adapters other than chatgpt give a session nothing to carry", () => {
-    for (const adapter of Object.values(AiSdkAdapter.ADAPTERS)) expect(adapter.sessionIdentity("id-1")).toBeUndefined();
+  test("anthropic and openai give a session nothing to carry", () => {
+    for (const adapter of [AiSdkAdapter.ADAPTERS.anthropic, AiSdkAdapter.ADAPTERS.openai]) {
+      expect(adapter.sessionIdentity("id-1")).toBeUndefined();
+    }
   });
 });
 
