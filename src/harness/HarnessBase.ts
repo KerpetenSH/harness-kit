@@ -10,9 +10,17 @@ import type { RunFailure } from "../run/types/run.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
 import { Toolbox } from "../tool/Toolbox.ts";
 import type { BoundTool, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
-import type { AnswerBook } from "./AnswerBook.ts";
 import { harnessSpec } from "./Harness.decorator.ts";
-import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpec } from "./types/harness.ts";
+import type { Notebook } from "./Notebook.ts";
+import { NotebookTools } from "./NotebookTools.ts";
+import type {
+  FinalAnswer,
+  HarnessLogger,
+  HarnessOptions,
+  HarnessRun,
+  HarnessSpec,
+  NotebookRun,
+} from "./types/harness.ts";
 
 /**
  * Runs a model with the harness's tools on one request. A harness keeps no state of a run: everything a run needs comes
@@ -45,18 +53,17 @@ import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpe
  * is 1 and its token fields are those of the closing step, which the run's usage counts once, as a model step. A
  * session without `closingAnswer`, such as a wrapper that does not forward it, is refused before the first model call.
  *
- * A harness whose `answerBook` gives a book takes its answer from that book instead (`source` `answer_tools`): the
- * session gets the book's tools beside the harness's own and no answer format, and no closing answer or final call is
- * asked for. A call of a book's tool takes nothing from the tool call budget and runs even after the budget is used up.
- * When the tool call budget runs out, the model gets one more step, in which only the book's tools run, so that it can
- * write what it has; a time budget that runs out or a model step that fails ends the tool phase at once. A book that
- * says its answer is `complete()` ends the tool phase after the step that completed it, as a run the model ended: no
- * further model call is made and no partial reason is set for a budget that ran out with that step. The answer is
- * what the book holds then, checked against `output`: the run's `partialReason` says when it was cut short, and a book
- * that holds no answer ends the run without a value. The run's `error` is then the failed model step's error, when a
- * step failed, and otherwise says that the book holds no answer. A reply that ran into the output limit before the
- * model called a tool or finished it counts as a failed step: with no final call to follow, taking it as the model's
- * own ending would end the run as complete with whatever the book happened to hold.
+ * `runWithNotes` runs the harness with a `Notebook` instead, and the answer is what the model wrote into it. The
+ * session gets the notebook's three tools beside the harness's own and no answer format, and no closing answer or final
+ * call is asked for, so every request of the session differs from the one before only by its new messages. A call of a
+ * notebook tool takes nothing from the tool call budget and runs even after the budget is used up. When the tool call
+ * budget runs out, the model gets one more step, in which only the notebook's tools run, so that it can write what it
+ * has; a time budget that runs out or a model step that fails ends the run at once. A notebook that is full ends the
+ * run after the model step that filled it, as a run the model ended: no further model call is made. A reply that ran
+ * into the output limit before the model called a tool or finished it counts as a failed step, with the reason
+ * `model_error`: with no final call to follow, taking it as the model's own ending would pass off a notebook the model
+ * was still writing as complete. What is in the notebook when the run returns is for the caller to read and to judge;
+ * the run's `partialReason` and `error` say when and why it was cut short.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -83,14 +90,6 @@ export abstract class HarnessBase<
   protected abstract instructions(request: Request, options: Options): string;
 
   protected abstract context(request: Request, options: Options): string;
-
-  /**
-   * The book the model writes this run's answer in, or `undefined` for an answer in the session's closing step or final
-   * call. Called once at the start of every run, so a book is never shared between runs.
-   */
-  protected answerBook(_request: Request, _options: Options): AnswerBook<Output> | undefined {
-    return undefined;
-  }
 
   public constructor() {
     this.spec = harnessSpec(new.target);
@@ -141,49 +140,14 @@ export abstract class HarnessBase<
     return { source: "final_call", outcome };
   }
 
-  private withBook(specs: readonly ToolSpec[], book: AnswerBook<Output>): readonly ToolSpec[] {
-    for (const tool of book.tools) {
+  private withNotes<Note>(specs: readonly ToolSpec[], notes: NotebookTools<Note>): readonly ToolSpec[] {
+    for (const tool of notes.specs) {
       if (specs.some((spec) => spec.name === tool.name)) {
-        throw new Error(`the harness ${this.spec.name} has a tool and an answer tool both named ${tool.name}`);
+        throw new Error(`the harness ${this.spec.name} has a tool named ${tool.name}, which is a notebook tool`);
       }
     }
 
-    return [
-      ...specs,
-      ...book.tools.map((tool) => ({ name: tool.name, description: tool.description, input: tool.input, uses: [] })),
-    ];
-  }
-
-  private bookAnswer(book: AnswerBook<Output>): FinalAnswer<Output> {
-    const value = book.answer();
-
-    if (value === undefined) {
-      return {
-        source: "answer_tools",
-        outcome: {
-          ok: false,
-          kind: "invalid_output",
-          error: "the model gave no answer with its answer tools",
-          usage: [],
-        },
-      };
-    }
-
-    const checked = this.output.safeParse(value);
-
-    if (!checked.success) {
-      return {
-        source: "answer_tools",
-        outcome: {
-          ok: false,
-          kind: "invalid_output",
-          error: `the answer book holds an answer outside the output schema: ${checked.error.message}`,
-          usage: [],
-        },
-      };
-    }
-
-    return { source: "answer_tools", outcome: { ok: true, value: checked.data, usage: [] } };
+    return [...specs, ...notes.specs];
   }
 
   public bind(tools: readonly BoundTool[]): void {
@@ -199,7 +163,26 @@ export abstract class HarnessBase<
     return new Toolbox(this.tools, run);
   }
 
+  /** Runs the harness and takes its answer from the closing step or the final call. */
   public async run(request: Request, options: Options): Promise<HarnessRun<Output>> {
+    return this.drive<never>(request, options, undefined);
+  }
+
+  /**
+   * Runs the harness with `notebook`: the model writes its answer into it with the notebook tools, and the caller
+   * reads the notebook when this returns. Give every run a new notebook.
+   */
+  public async runWithNotes<Note>(request: Request, options: Options, notebook: Notebook<Note>): Promise<NotebookRun> {
+    const { value: _value, ...run } = await this.drive(request, options, new NotebookTools(notebook));
+
+    return run;
+  }
+
+  private async drive<Note>(
+    request: Request,
+    options: Options,
+    notes: NotebookTools<Note> | undefined,
+  ): Promise<HarnessRun<Output>> {
     const { llm, log, limits, now } = options;
     const run = options.run ?? RunScope.find();
 
@@ -211,16 +194,15 @@ export abstract class HarnessBase<
     run.throwFailure();
 
     const toolbox = this.toolbox(run);
-    const book = this.answerBook(request, options);
     const instructions = this.instructions(request, options);
     const context = this.context(request, options);
     const budget = new Budget(limits, now);
     const usage = new UsageTally();
 
     const session = llm.start(
-      book === undefined
+      notes === undefined
         ? { instructions, context, tools: toolbox.specs, output: this.output }
-        : { instructions, context, tools: this.withBook(toolbox.specs, book) },
+        : { instructions, context, tools: this.withNotes(toolbox.specs, notes) },
     );
 
     if (typeof session.closingAnswer !== "function") {
@@ -250,10 +232,10 @@ export abstract class HarnessBase<
 
               if (halted !== undefined) throw halted.error;
 
-              if (book?.has(call.name) === true) {
-                const written = book.call(call.name, call.input);
+              if (notes?.has(call.name) === true) {
+                const written = notes.call(call.name, call.input);
 
-                log.info("answer tool call", { harness: this.spec.name, tool: call.name, ok: written.ok });
+                log.info("notebook call", { harness: this.spec.name, tool: call.name, ok: written.ok });
 
                 return written.ok
                   ? { id: call.id, name: call.name, output: written.output, isError: false }
@@ -304,7 +286,7 @@ export abstract class HarnessBase<
                 : { id: call.id, name: call.name, output: result.error, isError: true };
             },
             onRefusedCall: (call, refusal) => {
-              if (book?.has(call.name) !== true) reason ??= budget.takeToolCall();
+              if (notes?.has(call.name) !== true) reason ??= budget.takeToolCall();
 
               log.warn("tool call refused", { tool: call.name, error: refusal });
             },
@@ -314,11 +296,11 @@ export abstract class HarnessBase<
             shouldStop: () => {
               if (halt() !== undefined) return true;
 
-              if (book?.complete() === true) return true;
+              if (notes?.notebook.full === true) return true;
 
               reason ??= budget.beforeStep();
 
-              if (reason === "tool_call_budget" && book !== undefined && !lastStep) {
+              if (reason === "tool_call_budget" && notes !== undefined && !lastStep) {
                 lastStep = true;
 
                 return false;
@@ -363,7 +345,7 @@ export abstract class HarnessBase<
         reason = tools.kind === "aborted" ? "time_budget" : "model_error";
         error = tools.error;
         log.warn("model step failed", { kind: tools.kind, error: tools.error, steps });
-      } else if (tools.cutOff === true && book !== undefined) {
+      } else if (tools.cutOff === true && notes !== undefined) {
         reason = "model_error";
         error = HarnessBase.CUT_OFF_REPLY;
         log.warn("model step cut off", { steps });
@@ -372,8 +354,22 @@ export abstract class HarnessBase<
 
     if (reason !== undefined) log.warn("agent stopped early", { reason, steps, tool_calls: budget.toolCalls });
 
+    if (notes !== undefined) {
+      log.info("notebook read", { harness: this.spec.name, notes: notes.notebook.size, partial: reason });
+
+      return {
+        value: undefined,
+        partialReason: reason,
+        error,
+        toolCalls: budget.toolCalls,
+        steps,
+        usage: usage.calls,
+        totals: usage.totals,
+      };
+    }
+
     const finalStart = now();
-    const answer = book === undefined ? await this.finalAnswer(session, reason, budget, log) : this.bookAnswer(book);
+    const answer = await this.finalAnswer(session, reason, budget, log);
     const final = answer.outcome;
     const finalTotals = new UsageTally(final.usage).totals;
 
@@ -399,7 +395,7 @@ export abstract class HarnessBase<
       return {
         value: undefined,
         partialReason: reason ?? (final.kind === "aborted" ? "time_budget" : "model_error"),
-        error: answer.source === "answer_tools" ? (error ?? final.error) : final.error,
+        error: final.error,
         ...counts,
       };
     }
