@@ -12,15 +12,7 @@ import { Toolbox } from "../tool/Toolbox.ts";
 import type { BoundTool, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
 import { harnessSpec } from "./Harness.decorator.ts";
 import type { Notebook } from "./Notebook.ts";
-import { NotebookTools } from "./NotebookTools.ts";
-import type {
-  FinalAnswer,
-  HarnessLogger,
-  HarnessOptions,
-  HarnessRun,
-  HarnessSpec,
-  NotebookRun,
-} from "./types/harness.ts";
+import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpec } from "./types/harness.ts";
 
 /**
  * Runs a model with the harness's tools on one request. A harness keeps no state of a run: everything a run needs comes
@@ -62,8 +54,9 @@ import type {
  * run after the model step that filled it, as a run the model ended: no further model call is made. A reply that ran
  * into the output limit before the model called a tool or finished it counts as a failed step, with the reason
  * `model_error`: with no final call to follow, taking it as the model's own ending would pass off a notebook the model
- * was still writing as complete. What is in the notebook when the run returns is for the caller to read and to judge;
- * the run's `partialReason` and `error` say when and why it was cut short.
+ * was still writing as complete. The run's `value` is the notes that are in the notebook when it returns, an empty
+ * list for an empty notebook: whether they are enough is for the caller to judge, and the run's `partialReason` and
+ * `error` say when and why it was cut short.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -140,14 +133,14 @@ export abstract class HarnessBase<
     return { source: "final_call", outcome };
   }
 
-  private withNotes<Note>(specs: readonly ToolSpec[], notes: NotebookTools<Note>): readonly ToolSpec[] {
-    for (const tool of notes.specs) {
+  private withNotes<Note>(specs: readonly ToolSpec[], notes: Notebook<Note>): readonly ToolSpec[] {
+    for (const tool of notes.tools) {
       if (specs.some((spec) => spec.name === tool.name)) {
         throw new Error(`the harness ${this.spec.name} has a tool named ${tool.name}, which is a notebook tool`);
       }
     }
 
-    return [...specs, ...notes.specs];
+    return [...specs, ...notes.tools];
   }
 
   public bind(tools: readonly BoundTool[]): void {
@@ -169,19 +162,23 @@ export abstract class HarnessBase<
   }
 
   /**
-   * Runs the harness with `notebook`: the model writes its answer into it with the notebook tools, and the caller
-   * reads the notebook when this returns. Give every run a new notebook.
+   * Runs the harness with `notebook`: the model writes its answer into it with the notebook's tools, and the run's
+   * `value` is the notes it holds at the end. Give every run a new notebook.
    */
-  public async runWithNotes<Note>(request: Request, options: Options, notebook: Notebook<Note>): Promise<NotebookRun> {
-    const { value: _value, ...run } = await this.drive(request, options, new NotebookTools(notebook));
+  public async runWithNotes<Note>(
+    request: Request,
+    options: Options,
+    notebook: Notebook<Note>,
+  ): Promise<HarnessRun<Note[]>> {
+    const run = await this.drive(request, options, notebook);
 
-    return run;
+    return { ...run, value: notebook.values() };
   }
 
   private async drive<Note>(
     request: Request,
     options: Options,
-    notes: NotebookTools<Note> | undefined,
+    notes: Notebook<Note> | undefined,
   ): Promise<HarnessRun<Output>> {
     const { llm, log, limits, now } = options;
     const run = options.run ?? RunScope.find();
@@ -232,7 +229,7 @@ export abstract class HarnessBase<
 
               if (halted !== undefined) throw halted.error;
 
-              if (notes?.has(call.name) === true) {
+              if (notes?.offers(call.name) === true) {
                 const written = notes.call(call.name, call.input);
 
                 log.info("notebook call", { harness: this.spec.name, tool: call.name, ok: written.ok });
@@ -286,7 +283,7 @@ export abstract class HarnessBase<
                 : { id: call.id, name: call.name, output: result.error, isError: true };
             },
             onRefusedCall: (call, refusal) => {
-              if (notes?.has(call.name) !== true) reason ??= budget.takeToolCall();
+              if (notes?.offers(call.name) !== true) reason ??= budget.takeToolCall();
 
               log.warn("tool call refused", { tool: call.name, error: refusal });
             },
@@ -296,7 +293,7 @@ export abstract class HarnessBase<
             shouldStop: () => {
               if (halt() !== undefined) return true;
 
-              if (notes?.notebook.full === true) return true;
+              if (notes?.full === true) return true;
 
               reason ??= budget.beforeStep();
 
@@ -355,7 +352,7 @@ export abstract class HarnessBase<
     if (reason !== undefined) log.warn("agent stopped early", { reason, steps, tool_calls: budget.toolCalls });
 
     if (notes !== undefined) {
-      log.info("notebook read", { harness: this.spec.name, notes: notes.notebook.size, partial: reason });
+      log.info("notebook read", { harness: this.spec.name, notes: notes.size, partial: reason });
 
       return {
         value: undefined,

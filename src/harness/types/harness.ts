@@ -42,24 +42,14 @@ export interface NotebookOptions<Note> {
   readonly label?: (note: Note) => string;
 }
 
-/** The input of `write_note`: the key and the note to keep under it. */
-export interface NoteInput<Note> {
-  readonly key: string;
-  readonly value: Note;
-}
-
-/** How a harness run with a notebook ended and what it used. Its answer is in the notebook. */
-export interface NotebookRun {
+export interface HarnessRun<T> {
+  readonly value: T | undefined;
   readonly partialReason: PartialReason | undefined;
   readonly error: string | undefined;
   readonly toolCalls: number;
   readonly steps: number;
   readonly usage: readonly CallUsage[];
   readonly totals: UsageTotals;
-}
-
-export interface HarnessRun<T> extends NotebookRun {
-  readonly value: T | undefined;
 }
 
 /**

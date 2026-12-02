@@ -662,6 +662,7 @@ describe("notebook", () => {
     ]);
 
     expect(result).toEqual({
+      value: [{ n: 4 }],
       partialReason: undefined,
       error: undefined,
       toolCalls: 1,
@@ -808,7 +809,7 @@ describe("notebook", () => {
   test("a model that ends without a note leaves the notebook empty, and the run says nothing against it", async () => {
     const { result, notebook } = await noted([{ toolCalls: [read("a")] }, { text: "nothing to report" }]);
 
-    expect(result).toMatchObject({ partialReason: undefined, error: undefined });
+    expect(result).toMatchObject({ value: [], partialReason: undefined, error: undefined });
     expect(notebook.size).toBe(0);
   });
 
