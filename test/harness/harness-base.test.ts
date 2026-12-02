@@ -672,6 +672,36 @@ describe("answer book", () => {
     });
   });
 
+  test("a reply cut off by the output limit does not end the run as if the model had ended it: the book's answer is kept with the error", async () => {
+    const { result, mock, lines } = await booked([
+      { toolCalls: [{ name: "add", input: { n: 2 } }] },
+      { text: "the next one is", finish: "length" },
+    ]);
+
+    expect(result).toMatchObject({
+      value: { n: 2 },
+      partialReason: "model_error",
+      error: "the model's reply was cut off at its output limit before it ended the run",
+      steps: 2,
+    });
+
+    expect(mock.calls.length).toBe(2);
+
+    expect(lines.filter((line) => line.message === "model step cut off")).toEqual([
+      { level: "warn", message: "model step cut off", fields: { steps: 2 } },
+    ]);
+  });
+
+  test("a reply cut off by the output limit before anything is in the book gives no value and says why", async () => {
+    const { result } = await booked([{ text: "first I look at", finish: "length" }]);
+
+    expect(result).toMatchObject({
+      value: undefined,
+      partialReason: "model_error",
+      error: "the model's reply was cut off at its output limit before it ended the run",
+    });
+  });
+
   test("an input the book's tool refuses, and a ToolError it throws, go back to the model as errors and the run goes on", async () => {
     const { result, mock } = await booked([
       {

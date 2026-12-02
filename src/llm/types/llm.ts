@@ -31,8 +31,12 @@ export interface ToolPhaseHooks {
   readonly onUsage: (usage: CallUsage) => void;
 }
 
+/**
+ * How the tool phase ended. `cutOff` says that the model's last step ran into its output limit before it called a tool
+ * or finished its reply, so the phase ended although the model did not end it.
+ */
 export type ToolPhaseOutcome =
-  | { readonly ok: true; readonly steps: number }
+  | { readonly ok: true; readonly steps: number; readonly cutOff?: boolean }
   | {
       readonly ok: false;
       readonly kind: Exclude<LlmFailureKind, "invalid_output">;

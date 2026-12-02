@@ -52,7 +52,9 @@ import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpe
  * write what it has; a time budget that runs out or a model step that fails ends the tool phase at once. The answer is
  * what the book holds then, checked against `output`: the run's `partialReason` says when it was cut short, and a book
  * that holds no answer ends the run without a value. The run's `error` is then the failed model step's error, when a
- * step failed, and otherwise says that the book holds no answer.
+ * step failed, and otherwise says that the book holds no answer. A reply that ran into the output limit before the
+ * model called a tool or finished it counts as a failed step: with no final call to follow, taking it as the model's
+ * own ending would end the run as complete with whatever the book happened to hold.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -60,6 +62,8 @@ export abstract class HarnessBase<
   Options extends HarnessOptions = HarnessOptions,
 > {
   private static readonly LOGGED_INPUT_CHARS = 200;
+
+  private static readonly CUT_OFF_REPLY = "the model's reply was cut off at its output limit before it ended the run";
 
   private static readonly SKIPPED_TOOL_CALL: Readonly<Record<PartialReason, string>> = {
     tool_call_budget: "not run: the tool call budget is used up; give your final answer now",
@@ -355,6 +359,10 @@ export abstract class HarnessBase<
         reason = tools.kind === "aborted" ? "time_budget" : "model_error";
         error = tools.error;
         log.warn("model step failed", { kind: tools.kind, error: tools.error, steps });
+      } else if (tools.cutOff === true && book !== undefined) {
+        reason = "model_error";
+        error = HarnessBase.CUT_OFF_REPLY;
+        log.warn("model step cut off", { steps });
       }
     }
 
