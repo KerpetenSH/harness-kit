@@ -49,7 +49,9 @@ import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpe
  * session gets the book's tools beside the harness's own and no answer format, and no closing answer or final call is
  * asked for. A call of a book's tool takes nothing from the tool call budget and runs even after the budget is used up.
  * When the tool call budget runs out, the model gets one more step, in which only the book's tools run, so that it can
- * write what it has; a time budget that runs out or a model step that fails ends the tool phase at once. The answer is
+ * write what it has; a time budget that runs out or a model step that fails ends the tool phase at once. A book that
+ * says its answer is `complete()` ends the tool phase after the step that completed it, as a run the model ended: no
+ * further model call is made and no partial reason is set for a budget that ran out with that step. The answer is
  * what the book holds then, checked against `output`: the run's `partialReason` says when it was cut short, and a book
  * that holds no answer ends the run without a value. The run's `error` is then the failed model step's error, when a
  * step failed, and otherwise says that the book holds no answer. A reply that ran into the output limit before the
@@ -311,6 +313,8 @@ export abstract class HarnessBase<
             },
             shouldStop: () => {
               if (halt() !== undefined) return true;
+
+              if (book?.complete() === true) return true;
 
               reason ??= budget.beforeStep();
 

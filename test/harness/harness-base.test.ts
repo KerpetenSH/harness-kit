@@ -18,6 +18,7 @@ import {
   toolAnswers,
 } from "../harness-kit-utils.ts";
 import { BookTestHarness } from "./BookTestHarness.ts";
+import { FullBookHarness } from "./FullBookHarness.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
 import { RecordingSession } from "./RecordingSession.ts";
 import { TestHarness } from "./TestHarness.ts";
@@ -670,6 +671,50 @@ describe("answer book", () => {
       ok: true,
       attempts: 0,
     });
+  });
+
+  test("a book that says its answer is complete ends the run after that step: no further model call and no partial reason", async () => {
+    const mock = mockClient([
+      { toolCalls: [{ name: "add", input: { n: 2 } }] },
+      { toolCalls: [{ name: "add", input: { n: 3 } }, read("a.ts")] },
+      { text: "never asked for" },
+    ]);
+
+    const result = await new FullBookHarness().run(5, {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits({ maxToolCalls: 1 }),
+      now: () => 0,
+      log,
+    });
+
+    expect(result).toMatchObject({
+      value: { n: 5 },
+      partialReason: undefined,
+      error: undefined,
+      toolCalls: 1,
+      steps: 2,
+    });
+
+    expect(mock.calls.length).toBe(2);
+  });
+
+  test("a call the book refuses does not complete it, so the run goes on to the next step", async () => {
+    const mock = mockClient([
+      { toolCalls: [{ name: "add", input: { n: "five" } }] },
+      { toolCalls: [{ name: "add", input: { n: 5 } }] },
+    ]);
+
+    const result = await new FullBookHarness().run(5, {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+    });
+
+    expect(result).toMatchObject({ value: { n: 5 }, partialReason: undefined, steps: 2 });
+    expect(mock.calls.length).toBe(2);
   });
 
   test("a reply cut off by the output limit does not end the run as if the model had ended it: the book's answer is kept with the error", async () => {
