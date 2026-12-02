@@ -59,7 +59,7 @@ const CASES: {
   {
     provider: "openai",
     endpoint: "default",
-    model: "gpt-5.1",
+    model: "gpt-6.2-sol",
     path: "/v1/responses",
     field: (effort) => ({ reasoning: { effort } }),
   },
@@ -181,6 +181,16 @@ async function bodies(
   return [...requests];
 }
 
+function keyless(
+  requests: readonly { path: string; body: Record<string, unknown> }[],
+): { path: string; body: Record<string, unknown> }[] {
+  return requests.map(({ path, body }) => {
+    const { prompt_cache_key: _key, ...rest } = body;
+
+    return { path, body: rest };
+  });
+}
+
 function merged(base: unknown, patch: unknown): unknown {
   if (typeof base !== "object" || base === null || typeof patch !== "object" || patch === null) return patch;
 
@@ -246,12 +256,12 @@ describe("effort", () => {
   test("openai default endpoint: the SDK drops the effort for a model it does not know as a reasoning model", async () => {
     const without = await bodies("openai", "default", "test-model", undefined);
 
-    expect(await bodies("openai", "default", "test-model", "high")).toEqual(without);
+    expect(keyless(await bodies("openai", "default", "test-model", "high"))).toEqual(keyless(without));
   });
 });
 
 describe("session identity", () => {
-  test("no provider but chatgpt names itself a session: no session-id or thread-id header and no prompt cache key", async () => {
+  test("no provider but chatgpt sends a session-id or thread-id header, and only openai on its default endpoint with a model before GPT-5.6 a prompt cache key", async () => {
     for (const { provider, endpoint, model } of CASES) {
       const sent = await bodies(provider, endpoint, model, undefined);
 
@@ -270,9 +280,30 @@ describe("session identity", () => {
     }
   });
 
-  test("anthropic and openai give a session nothing to carry", () => {
-    for (const adapter of [AiSdkAdapter.ADAPTERS.anthropic, AiSdkAdapter.ADAPTERS.openai]) {
-      expect(adapter.sessionIdentity("id-1")).toBeUndefined();
+  test("anthropic gives a session nothing to carry, and openai only a prompt cache key", () => {
+    const settings = { model: "gpt-5.5", apiKey: "k", zdr: false };
+
+    expect(
+      AiSdkAdapter.ADAPTERS.anthropic.sessionIdentity("id-1", { ...settings, provider: "anthropic" }),
+    ).toBeUndefined();
+
+    expect(AiSdkAdapter.ADAPTERS.openai.sessionIdentity("id-1", { ...settings, provider: "openai" })).toEqual({
+      headers: {},
+      providerOptions: { openai: { promptCacheKey: "id-1" } },
+    });
+  });
+
+  test("openai on its default endpoint with a model before GPT-5.6 carries one prompt cache key on every request of a session", async () => {
+    const sent = await bodies("openai", "default", "gpt-5.5", "high", true);
+    const keys = sent.map((request) => request.body.prompt_cache_key);
+
+    expect(sent).toHaveLength(2);
+    expect(typeof keys[0]).toBe("string");
+    expect(keys[1]).toBe(keys[0]);
+
+    for (const headers of headerLog) {
+      expect(Object.keys(headers)).not.toContain("session-id");
+      expect(Object.keys(headers)).not.toContain("thread-id");
     }
   });
 });
