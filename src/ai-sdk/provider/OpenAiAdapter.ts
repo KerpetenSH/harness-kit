@@ -21,7 +21,8 @@ import type { CacheMarker, Effort, EffortOptions, ModelSettings, SessionIdentity
  * routed to the machine that holds its cache and parallel sessions with the same prefix do not crowd one machine.
  *
  * Another base URL gets neither: an OpenAI-compatible server caches by prompt prefix on its own and may refuse a field
- * it does not know.
+ * it does not know. A base URL that is the adapter's own endpoint counts as no base URL. The endpoint the adapter is
+ * made with is taken to be OpenAI's own: a proxy given to the constructor gets what OpenAI gets.
  */
 export class OpenAiAdapter extends ProviderAdapter {
   public override readonly provider = "openai";
@@ -33,7 +34,7 @@ export class OpenAiAdapter extends ProviderAdapter {
 
   /** The default endpoint is the Responses API; another base URL gets Chat Completions and no format on its tool steps. */
   public override formatOnEveryCall(settings: ModelSettings): boolean {
-    return settings.baseUrl === undefined;
+    return this.ownEndpoint(settings);
   }
 
   public override cacheMarker(settings: ModelSettings): CacheMarker | undefined {
@@ -42,8 +43,9 @@ export class OpenAiAdapter extends ProviderAdapter {
     return { openai: { promptCacheBreakpoint: { mode: "explicit" } } };
   }
 
-  public override sessionIdentity(sessionId: string, settings: ModelSettings): SessionIdentity | undefined {
-    if (settings.baseUrl !== undefined || this.atBreakpoints(settings)) return undefined;
+  /** Without `settings`, as a caller of the earlier one-argument form calls it, nothing is carried. */
+  public override sessionIdentity(sessionId: string, settings?: ModelSettings): SessionIdentity | undefined {
+    if (settings === undefined || !this.ownEndpoint(settings) || this.atBreakpoints(settings)) return undefined;
 
     return {
       headers: {},
@@ -61,10 +63,20 @@ export class OpenAiAdapter extends ProviderAdapter {
   protected override create(settings: ModelSettings, baseURL: string): Exclude<LanguageModel, string> {
     const openai = createOpenAI({ apiKey: settings.apiKey, baseURL });
 
-    return settings.baseUrl === undefined ? openai(settings.model) : openai.chat(settings.model);
+    return this.ownEndpoint(settings) ? openai(settings.model) : openai.chat(settings.model);
   }
 
   private atBreakpoints(settings: ModelSettings): boolean {
-    return settings.baseUrl === undefined && cachesAtBreakpoints(settings.model);
+    return this.ownEndpoint(settings) && cachesAtBreakpoints(settings.model);
+  }
+
+  /**
+   * Whether the requests go to the adapter's own endpoint, the one it was made with: no base URL is set, or the one set
+   * is that endpoint, with or without a trailing slash.
+   */
+  private ownEndpoint(settings: ModelSettings): boolean {
+    if (settings.baseUrl === undefined) return true;
+
+    return settings.baseUrl.replace(/\/+$/, "") === this.defaultBaseUrl.replace(/\/+$/, "");
   }
 }

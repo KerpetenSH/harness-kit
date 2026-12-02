@@ -73,7 +73,9 @@ function settings(model: string, endpoint: "default" | "base_url" = "default"): 
 }
 
 function client(model: string, endpoint: "default" | "base_url" = "default"): AiSdkAdapter {
-  return AiSdkAdapter.fromSettings({ ...settings(model, endpoint), maxRetries: 0 }, new OpenAiAdapter(url()));
+  const adapter = endpoint === "base_url" ? new OpenAiAdapter() : new OpenAiAdapter(url());
+
+  return AiSdkAdapter.fromSettings({ ...settings(model, endpoint), maxRetries: 0 }, adapter);
 }
 
 function responsesUsage(cached: number): Record<string, unknown> {
@@ -248,6 +250,29 @@ describe("openai prompt cache", () => {
       expect(adapter.cacheMarker(settings(model, "base_url"))).toBeUndefined();
       expect(adapter.sessionIdentity("id-1", settings(model, "base_url"))).toBeUndefined();
     }
+  });
+
+  test("a base URL that is the adapter's own endpoint counts as no base URL", () => {
+    const adapter = new OpenAiAdapter();
+
+    for (const baseUrl of ["https://api.openai.com/v1", "https://api.openai.com/v1/"]) {
+      const own = { ...settings("gpt-5.5"), baseUrl };
+
+      expect(adapter.formatOnEveryCall(own)).toBe(true);
+
+      expect(adapter.sessionIdentity("id-1", own)).toEqual({
+        headers: {},
+        providerOptions: { openai: { promptCacheKey: "id-1" } },
+      });
+
+      expect(adapter.cacheMarker({ ...own, model: "gpt-6.2-sol" })).toEqual({
+        openai: { promptCacheBreakpoint: BREAKPOINT },
+      });
+    }
+  });
+
+  test("a call without settings, the earlier one-argument form, carries nothing", () => {
+    expect(new OpenAiAdapter().sessionIdentity("id-1")).toBeUndefined();
   });
 
   test("Chat Completions: the cached tokens a server reports reach the usage of the tool steps and of the final answer as cache read tokens", async () => {
