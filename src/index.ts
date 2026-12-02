@@ -28,6 +28,7 @@ export { WorkflowRegistry } from "./container/WorkflowRegistry.ts";
 export { Context, contextSpec } from "./context/Context.decorator.ts";
 export { ContextBase } from "./context/ContextBase.ts";
 export * from "./context/types/context.ts";
+export { AnswerBook } from "./harness/AnswerBook.ts";
 export { Harness, harnessSpec } from "./harness/Harness.decorator.ts";
 export { HarnessBase } from "./harness/HarnessBase.ts";
 export * from "./harness/types/harness.ts";

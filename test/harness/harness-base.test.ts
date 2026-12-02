@@ -17,6 +17,7 @@ import {
   spyToolbox,
   toolAnswers,
 } from "../harness-kit-utils.ts";
+import { BookTestHarness } from "./BookTestHarness.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
 import { RecordingSession } from "./RecordingSession.ts";
 import { TestHarness } from "./TestHarness.ts";
@@ -619,6 +620,127 @@ describe("answer from the closing step", () => {
       source: "final_call",
       attempts: 1,
     });
+  });
+});
+
+describe("answer book", () => {
+  async function booked(script: Parameters<typeof mockClient>[0], limitOverrides = {}, name = "add") {
+    const mock = mockClient(script);
+    const captured = capturingLogger();
+
+    const result = await new BookTestHarness().run(name, {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(limitOverrides),
+      now: () => 0,
+      log: captured.log,
+    });
+
+    return { result, mock, lines: captured.lines };
+  }
+
+  test("the model writes the answer with the book's tools: no call sends a format, no final call is made, and the answer is the book's", async () => {
+    const { result, mock, lines } = await booked([
+      { toolCalls: [read("a.ts"), { name: "add", input: { n: 2 } }] },
+      { toolCalls: [{ name: "add", input: { n: 3 } }] },
+      { text: "done" },
+    ]);
+
+    expect(result).toMatchObject({
+      value: { n: 5 },
+      partialReason: undefined,
+      error: undefined,
+      toolCalls: 1,
+      steps: 3,
+    });
+
+    expect(mock.calls.length).toBe(3);
+    expect(mock.calls.map((call) => call.responseFormat?.type)).toEqual([undefined, undefined, undefined]);
+    expect(mock.calls.map((call) => call.toolChoice)).toEqual([{ type: "auto" }, { type: "auto" }, { type: "auto" }]);
+    expect(mock.calls[0]?.tools?.map((tool) => tool.name)).toEqual(["read_file", "add"]);
+    expect(promptText(mock.calls[1])).toContain("the answer is now 2");
+
+    expect(lines.filter((line) => line.message === "answer tool call").map((line) => line.fields)).toEqual([
+      { harness: "book-test", tool: "add", ok: true },
+      { harness: "book-test", tool: "add", ok: true },
+    ]);
+
+    expect(lines.find((line) => line.message === "final answer")?.fields).toMatchObject({
+      source: "answer_tools",
+      ok: true,
+      attempts: 0,
+    });
+  });
+
+  test("an input the book's tool refuses, and a ToolError it throws, go back to the model as errors and the run goes on", async () => {
+    const { result, mock } = await booked([
+      {
+        toolCalls: [
+          { name: "add", input: { n: "two" } },
+          { name: "add", input: { n: -1 } },
+        ],
+      },
+      { toolCalls: [{ name: "add", input: { n: 4 } }] },
+      { text: "done" },
+    ]);
+
+    expect(result).toMatchObject({ value: { n: 4 }, partialReason: undefined, toolCalls: 0 });
+
+    const second = promptText(mock.calls[1]);
+
+    expect(second).toContain("Invalid input for tool add");
+    expect(second).toContain("only numbers from 0 up");
+  });
+
+  test("the book's tools take nothing from the tool call budget, and when it runs out the model gets one more step in which only they run", async () => {
+    const { result, mock } = await booked(
+      [
+        { toolCalls: [read("a"), read("b"), { name: "add", input: { n: 1 } }] },
+        { toolCalls: [read("c"), { name: "add", input: { n: 2 } }] },
+        { toolCalls: [{ name: "add", input: { n: 50 } }] },
+      ],
+      { maxToolCalls: 1 },
+    );
+
+    expect(result).toMatchObject({ value: { n: 3 }, partialReason: "tool_call_budget", toolCalls: 1, steps: 2 });
+    expect(mock.calls.length).toBe(2);
+    expect(promptText(mock.calls[1])).toContain("not run: the tool call budget is used up");
+  });
+
+  test("a time budget that runs out ends the tool phase at once, and the answer is what the book holds", async () => {
+    let clock = 0;
+    const mock = mockClient([{ toolCalls: [{ name: "add", input: { n: 6 } }] }, { text: "done" }]);
+
+    const result = await new BookTestHarness().run("add", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits({ stepDeadline: 10, finalizeDeadline: 20 }),
+      now: () => {
+        clock += 6;
+
+        return clock;
+      },
+      log,
+    });
+
+    expect(result).toMatchObject({ value: { n: 6 }, partialReason: "time_budget" });
+    expect(mock.calls.length).toBe(1);
+  });
+
+  test("a book with no answer ends the run without a value", async () => {
+    const { result } = await booked([{ toolCalls: [read("a")] }, { text: "nothing to report" }]);
+
+    expect(result).toMatchObject({
+      value: undefined,
+      partialReason: "model_error",
+      error: "the model gave no answer with its answer tools",
+    });
+  });
+
+  test("an answer tool named like one of the harness's tools is refused before the first model call", async () => {
+    const run = booked([{ text: "done" }], {}, "read_file");
+
+    await expect(run).rejects.toThrow("the harness book-test has a tool and an answer tool both named read_file");
   });
 });
 
