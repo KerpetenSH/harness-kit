@@ -6,8 +6,8 @@ import { FakeNoteTool } from "../tool/FakeNoteTool.ts";
 /** A harness with a tool of its own that is named like a notebook tool. */
 @Harness({ name: "note-clash", tools: [FakeNoteTool], permissions: [] })
 export class NoteClashHarness extends HarnessBase<string, z.infer<typeof testOutput>> {
-  protected readonly output = testOutput;
-  protected readonly finalizeRequest = "report now";
+  protected override readonly output = testOutput;
+  protected override readonly finalizeRequest = "report now";
 
   protected instructions(): string {
     return "find bugs";

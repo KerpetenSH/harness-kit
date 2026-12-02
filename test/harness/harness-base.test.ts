@@ -27,6 +27,7 @@ import {
 import { addInput } from "../schemas/fake-schema.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
 import { NoteClashHarness } from "./NoteClashHarness.ts";
+import { NotesOnlyHarness } from "./NotesOnlyHarness.ts";
 import { RecordingSession } from "./RecordingSession.ts";
 import { TestHarness } from "./TestHarness.ts";
 
@@ -652,6 +653,26 @@ describe("notebook", () => {
 
     return { result, notebook, mock, lines: captured.lines };
   }
+
+  test("a harness without an output and a finalize request runs with a notebook, and a plain run of it is refused before any model call", async () => {
+    const mock = mockClient([{ toolCalls: [note("only", 1)] }, { text: "done" }]);
+    const options = { llm: mock.client, run: noRun(), limits: limits(), now: () => 0, log: capturingLogger().log };
+    const harness = new NotesOnlyHarness();
+
+    await expect(harness.run("request", options)).rejects.toThrow(
+      "the harness notes-only has no output and finalizeRequest, so it has no final answer; give it both, or run it with a notebook",
+    );
+
+    expect(mock.calls.length).toBe(0);
+
+    const result = await harness.runWithNotes(
+      "request",
+      options,
+      new Notebook({ entry: addInput, holds: "one number" }),
+    );
+
+    expect(result).toMatchObject({ value: [{ n: 1 }], partialReason: undefined, steps: 2 });
+  });
 
   test("the model writes its answer into the notebook: no call sends a format, no final call is made, and the caller reads the notes", async () => {
     const { result, notebook, mock, lines } = await noted([

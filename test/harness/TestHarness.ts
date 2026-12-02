@@ -5,8 +5,8 @@ import { FakeReadFileTool } from "../tool/FakeReadFileTool.ts";
 
 @Harness({ name: "test", tools: [FakeReadFileTool], permissions: [] })
 export class TestHarness extends HarnessBase<string, z.infer<typeof testOutput>> {
-  protected readonly output = testOutput;
-  protected readonly finalizeRequest = "report now";
+  protected override readonly output = testOutput;
+  protected override readonly finalizeRequest = "report now";
 
   protected instructions(): string {
     return "find bugs";

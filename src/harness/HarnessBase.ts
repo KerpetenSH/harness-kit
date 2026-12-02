@@ -45,7 +45,8 @@ import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpe
  * is 1 and its token fields are those of the closing step, which the run's usage counts once, as a model step. A
  * session without `closingAnswer`, such as a wrapper that does not forward it, is refused before the first model call.
  *
- * `runWithNotes` runs the harness with a `Notebook` instead, and the answer is what the model wrote into it. The
+ * `runWithNotes` runs the harness with a `Notebook` instead, and the answer is what the model wrote into it. A harness
+ * that is only run this way declares neither `output` nor `finalizeRequest`, and `run` refuses it. The
  * session gets the notebook's three tools beside the harness's own and no answer format, and no closing answer or final
  * call is asked for, so every request of the session differs from the one before only by its new messages. A call of a
  * notebook tool takes nothing from the tool call budget and runs even after the budget is used up. When the tool call
@@ -77,8 +78,10 @@ export abstract class HarnessBase<
   protected readonly skippedToolCall: Readonly<Record<PartialReason, string>> = HarnessBase.SKIPPED_TOOL_CALL;
   private tools: readonly BoundTool[] | undefined;
 
-  protected abstract readonly output: z.ZodType<Output>;
-  protected abstract readonly finalizeRequest: string;
+  /** The format of the final answer. A harness that is only run with a notebook leaves it out. */
+  protected readonly output?: z.ZodType<Output>;
+  /** What the final call asks the model. A harness that is only run with a notebook leaves it out. */
+  protected readonly finalizeRequest?: string;
 
   protected abstract instructions(request: Request, options: Options): string;
 
@@ -120,7 +123,8 @@ export abstract class HarnessBase<
     budget: Budget,
     log: HarnessLogger,
   ): Promise<FinalAnswer<Output>> {
-    const closing = reason === undefined ? await session.closingAnswer(this.output) : undefined;
+    const output = this.finalOutput();
+    const closing = reason === undefined ? await session.closingAnswer(output) : undefined;
 
     if (closing?.ok === true) {
       return { source: "closing_step", outcome: { ok: true, value: closing.value, usage: [closing.usage] } };
@@ -128,9 +132,27 @@ export abstract class HarnessBase<
 
     if (closing !== undefined) log.info("closing step is no answer", { harness: this.spec.name, error: closing.error });
 
-    const outcome = await session.finalize(this.finalizeRequest, this.output, AbortSignal.timeout(budget.finalizeMs()));
+    const outcome = await session.finalize(this.finalRequest(), output, AbortSignal.timeout(budget.finalizeMs()));
 
     return { source: "final_call", outcome };
+  }
+
+  private finalOutput(): z.ZodType<Output> {
+    if (this.output === undefined) throw this.noFinalAnswer();
+
+    return this.output;
+  }
+
+  private finalRequest(): string {
+    if (this.finalizeRequest === undefined) throw this.noFinalAnswer();
+
+    return this.finalizeRequest;
+  }
+
+  private noFinalAnswer(): Error {
+    return new Error(
+      `the harness ${this.spec.name} has no output and finalizeRequest, so it has no final answer; give it both, or run it with a notebook`,
+    );
   }
 
   private withNotes<Note>(specs: readonly ToolSpec[], notes: Notebook<Note>): readonly ToolSpec[] {
@@ -156,8 +178,14 @@ export abstract class HarnessBase<
     return new Toolbox(this.tools, run);
   }
 
-  /** Runs the harness and takes its answer from the closing step or the final call. */
+  /**
+   * Runs the harness and takes its answer from the closing step or the final call. A harness without `output` and
+   * `finalizeRequest` is refused before the first model call.
+   */
   public async run(request: Request, options: Options): Promise<HarnessRun<Output>> {
+    this.finalOutput();
+    this.finalRequest();
+
     return this.drive<never>(request, options, undefined);
   }
 
@@ -198,7 +226,7 @@ export abstract class HarnessBase<
 
     const session = llm.start(
       notes === undefined
-        ? { instructions, context, tools: toolbox.specs, output: this.output }
+        ? { instructions, context, tools: toolbox.specs, output: this.finalOutput() }
         : { instructions, context, tools: this.withNotes(toolbox.specs, notes) },
     );
 

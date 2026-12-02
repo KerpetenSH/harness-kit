@@ -5,8 +5,8 @@ import { FlowSecretTool } from "./FlowSecretTool.ts";
 
 @Harness({ name: "flow-secret", tools: [FlowSecretTool], permissions: ["flow:secret"] })
 export class FlowSecretHarness extends HarnessBase<string, z.infer<typeof testOutput>> {
-  protected readonly output = testOutput;
-  protected readonly finalizeRequest = "report now";
+  protected override readonly output = testOutput;
+  protected override readonly finalizeRequest = "report now";
 
   protected instructions(): string {
     return "read the secret";

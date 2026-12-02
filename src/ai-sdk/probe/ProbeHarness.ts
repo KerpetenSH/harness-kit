@@ -6,8 +6,8 @@ import { probeOutput } from "./schemas/probe-schema.ts";
 
 @Harness({ name: "self-check", tools: [ProbeTool], permissions: ["probe:run"] })
 export class ProbeHarness extends HarnessBase<undefined, z.infer<typeof probeOutput>> {
-  protected readonly output = probeOutput;
-  protected readonly finalizeRequest = "report";
+  protected override readonly output = probeOutput;
+  protected override readonly finalizeRequest = "report";
 
   protected instructions(): string {
     return "self-check";
