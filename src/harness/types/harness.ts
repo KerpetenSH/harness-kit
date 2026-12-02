@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { BudgetLimits, PartialReason, UsageTotals } from "../../budget/types/budget.ts";
 import type { CallUsage, FinalizeOutcome, LlmAdapter } from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
@@ -27,6 +28,18 @@ export interface HarnessOptions {
   readonly limits: BudgetLimits;
   readonly now: () => number;
   readonly log: HarnessLogger;
+}
+
+/**
+ * What a `Notebook` is built with. `entry` is the schema of one note, and `holds` says in a few words what one note
+ * is; it completes the sentence "A note is ..." in the description of `write_note`. `capacity` is the largest number
+ * of notes; left out, the notebook takes any number. `label` gives the short line `list_notes` shows beside a key.
+ */
+export interface NotebookOptions<Note> {
+  readonly entry: z.ZodType<Note>;
+  readonly holds: string;
+  readonly capacity?: number;
+  readonly label?: (note: Note) => string;
 }
 
 export interface HarnessRun<T> {

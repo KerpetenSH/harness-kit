@@ -5,8 +5,8 @@ import { BrokenReadTool } from "./BrokenReadTool.ts";
 
 @Harness({ name: "broken-read", tools: [BrokenReadTool], permissions: ["repo:read"] })
 export class BrokenReadHarness extends HarnessBase<string, z.infer<typeof testOutput>> {
-  protected readonly output = testOutput;
-  protected readonly finalizeRequest = "report now";
+  protected override readonly output = testOutput;
+  protected override readonly finalizeRequest = "report now";
 
   protected instructions(): string {
     return "read the source";

@@ -229,7 +229,10 @@ export class AiSdkSession implements LlmSession {
 
       this.closing = this.closingStep(result.steps, () => result.output);
 
-      return { ok: true, steps };
+      const last = result.steps.at(-1);
+      const cutOff = last !== undefined && last.finishReason === "length" && last.toolCalls.length === 0;
+
+      return cutOff ? { ok: true, steps, cutOff } : { ok: true, steps };
     } catch (error) {
       return { ok: false, kind: signal.aborted ? "aborted" : "model_error", error: AiSdkSession.message(error), steps };
     }

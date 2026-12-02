@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { z } from "zod";
 import { AiSdkAdapter } from "../../src/ai-sdk/index.ts";
 import { Budget } from "../../src/budget/Budget.ts";
-import { type CallUsage, type LlmAdapter, type LlmSession, Run, type ToolPhaseHooks } from "../../src/index.ts";
+import {
+  type CallUsage,
+  type LlmAdapter,
+  type LlmSession,
+  Notebook,
+  Run,
+  type ToolPhaseHooks,
+} from "../../src/index.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
 import {
   bodies,
@@ -17,7 +24,10 @@ import {
   spyToolbox,
   toolAnswers,
 } from "../harness-kit-utils.ts";
+import { addInput } from "../schemas/fake-schema.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
+import { NoteClashHarness } from "./NoteClashHarness.ts";
+import { NotesOnlyHarness } from "./NotesOnlyHarness.ts";
 import { RecordingSession } from "./RecordingSession.ts";
 import { TestHarness } from "./TestHarness.ts";
 
@@ -619,6 +629,251 @@ describe("answer from the closing step", () => {
       source: "final_call",
       attempts: 1,
     });
+  });
+});
+
+describe("notebook", () => {
+  const note = (key: string, n: unknown) => ({ name: "write_note", input: { key, value: { n } } });
+
+  async function noted(script: Parameters<typeof mockClient>[0], limitOverrides = {}, capacity?: number) {
+    const mock = mockClient(script);
+    const captured = capturingLogger();
+
+    const notebook = new Notebook({
+      entry: addInput,
+      holds: "one number",
+      ...(capacity === undefined ? {} : { capacity }),
+    });
+
+    const result = await new TestHarness().runWithNotes(
+      "request",
+      { llm: mock.client, run: noRun(), limits: limits(limitOverrides), now: () => 0, log: captured.log },
+      notebook,
+    );
+
+    return { result, notebook, mock, lines: captured.lines };
+  }
+
+  test("a harness without an output and a finalize request runs with a notebook, and a plain run of it is refused before any model call", async () => {
+    const mock = mockClient([{ toolCalls: [note("only", 1)] }, { text: "done" }]);
+    const options = { llm: mock.client, run: noRun(), limits: limits(), now: () => 0, log: capturingLogger().log };
+    const harness = new NotesOnlyHarness();
+
+    await expect(harness.run("request", options)).rejects.toThrow(
+      "the harness notes-only has no output and finalizeRequest, so it has no final answer; give it both, or run it with a notebook",
+    );
+
+    expect(mock.calls.length).toBe(0);
+
+    const result = await harness.runWithNotes(
+      "request",
+      options,
+      new Notebook({ entry: addInput, holds: "one number" }),
+    );
+
+    expect(result).toMatchObject({ value: [{ n: 1 }], partialReason: undefined, steps: 2 });
+  });
+
+  test("the model writes its answer into the notebook: no call sends a format, no final call is made, and the caller reads the notes", async () => {
+    const { result, notebook, mock, lines } = await noted([
+      { toolCalls: [read("a.ts"), note("first", 2)] },
+      { toolCalls: [note("second", 3), { name: "list_notes", input: {} }] },
+      { toolCalls: [note("first", 4), { name: "remove_note", input: { key: "second" } }] },
+      { text: "done" },
+    ]);
+
+    expect(result).toEqual({
+      value: [{ n: 4 }],
+      partialReason: undefined,
+      error: undefined,
+      toolCalls: 1,
+      steps: 4,
+      usage: expect.any(Array),
+      totals: expect.objectContaining({ calls: 4 }),
+    });
+
+    expect(notebook.keys()).toEqual(["first"]);
+    expect(notebook.values()).toEqual([{ n: 4 }]);
+
+    expect(mock.calls.length).toBe(4);
+    expect(mock.calls.map((call) => call.responseFormat?.type)).toEqual([undefined, undefined, undefined, undefined]);
+
+    expect(mock.calls[0]?.tools?.map((tool) => tool.name)).toEqual([
+      "read_file",
+      "write_note",
+      "list_notes",
+      "remove_note",
+    ]);
+
+    expect(JSON.stringify(mock.calls[0]?.tools)).toContain("A note is one number.");
+    expect(promptText(mock.calls[1])).toContain('note \\"first\\" written; the notebook holds 1');
+    expect(promptText(mock.calls[2])).toContain("first\\nsecond");
+
+    expect(lines.filter((line) => line.message === "notebook call").map((line) => line.fields)).toEqual([
+      { harness: "test", tool: "write_note", ok: true },
+      { harness: "test", tool: "write_note", ok: true },
+      { harness: "test", tool: "list_notes", ok: true },
+      { harness: "test", tool: "write_note", ok: true },
+      { harness: "test", tool: "remove_note", ok: true },
+    ]);
+
+    expect(lines.find((line) => line.message === "notebook read")?.fields).toEqual({
+      harness: "test",
+      notes: 1,
+      partial: undefined,
+    });
+
+    expect(lines.some((line) => line.message === "final answer")).toBe(false);
+  });
+
+  test("a notebook that is full ends the run after that step: no further model call and no partial reason", async () => {
+    const { result, notebook, mock } = await noted(
+      [{ toolCalls: [read("a.ts")] }, { toolCalls: [note("verdict", 5)] }, { text: "never asked for" }],
+      { maxToolCalls: 1 },
+      1,
+    );
+
+    expect(result).toMatchObject({ partialReason: undefined, error: undefined, toolCalls: 1, steps: 2 });
+    expect(notebook.values()).toEqual([{ n: 5 }]);
+    expect(mock.calls.length).toBe(2);
+
+    expect(JSON.stringify(mock.calls[0]?.tools)).toContain(
+      "The notebook takes one note, and your work ends when it is full.",
+    );
+  });
+
+  test("a note outside the notebook's entry is refused to the model, fills nothing, and the run goes on", async () => {
+    const { result, notebook, mock } = await noted(
+      [{ toolCalls: [note("verdict", "five")] }, { toolCalls: [note("verdict", 5)] }],
+      {},
+      1,
+    );
+
+    expect(result).toMatchObject({ partialReason: undefined, steps: 2 });
+    expect(notebook.values()).toEqual([{ n: 5 }]);
+    expect(mock.calls.length).toBe(2);
+    expect(promptText(mock.calls[1])).toContain("Invalid input for tool write_note");
+  });
+
+  test("an error of the notebook goes back to the model as the call's error", async () => {
+    const { notebook, mock } = await noted([
+      { toolCalls: [{ name: "remove_note", input: { key: "none" } }] },
+      { text: "done" },
+    ]);
+
+    expect(notebook.size).toBe(0);
+    expect(promptText(mock.calls[1])).toContain('no note has the key \\"none\\"');
+  });
+
+  test("a reply cut off by the output limit does not end the run as if the model had ended it: the notes are kept, with the error", async () => {
+    const { result, notebook, mock, lines } = await noted([
+      { toolCalls: [note("first", 2)] },
+      { text: "the next one is", finish: "length" },
+    ]);
+
+    expect(result).toMatchObject({
+      partialReason: "model_error",
+      error: "the model's reply was cut off at its output limit before it ended the run",
+      steps: 2,
+    });
+
+    expect(notebook.values()).toEqual([{ n: 2 }]);
+    expect(mock.calls.length).toBe(2);
+
+    expect(lines.filter((line) => line.message === "model step cut off")).toEqual([
+      { level: "warn", message: "model step cut off", fields: { steps: 2 } },
+    ]);
+  });
+
+  test("the notebook tools take nothing from the tool call budget, and when it runs out the model gets one more step in which only they run", async () => {
+    const { result, notebook, mock } = await noted(
+      [
+        { toolCalls: [read("a"), read("b"), note("first", 1)] },
+        { toolCalls: [read("c"), note("second", 2)] },
+        { toolCalls: [note("third", 50)] },
+      ],
+      { maxToolCalls: 1 },
+    );
+
+    expect(result).toMatchObject({ partialReason: "tool_call_budget", toolCalls: 1, steps: 2 });
+    expect(notebook.values()).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(mock.calls.length).toBe(2);
+    expect(promptText(mock.calls[1])).toContain("not run: the tool call budget is used up");
+  });
+
+  test("a time budget that runs out ends the run at once, and the notes written so far are kept", async () => {
+    let clock = 0;
+    const mock = mockClient([{ toolCalls: [note("first", 6)] }, { text: "done" }]);
+    const notebook = new Notebook({ entry: addInput, holds: "one number" });
+
+    const result = await new TestHarness().runWithNotes(
+      "request",
+      {
+        llm: mock.client,
+        run: noRun(),
+        limits: limits({ stepDeadline: 10, finalizeDeadline: 20 }),
+        now: () => {
+          clock += 6;
+
+          return clock;
+        },
+        log,
+      },
+      notebook,
+    );
+
+    expect(result).toMatchObject({ partialReason: "time_budget" });
+    expect(notebook.values()).toEqual([{ n: 6 }]);
+    expect(mock.calls.length).toBe(1);
+  });
+
+  test("a model that ends without a note leaves the notebook empty, and the run says nothing against it", async () => {
+    const { result, notebook } = await noted([{ toolCalls: [read("a")] }, { text: "nothing to report" }]);
+
+    expect(result).toMatchObject({ value: [], partialReason: undefined, error: undefined });
+    expect(notebook.size).toBe(0);
+  });
+
+  test("a model step that fails ends the run with the step's error, and the notes written before it are kept", async () => {
+    const kept = await noted([{ toolCalls: [note("first", 4)] }, { error: new Error("overloaded") }]);
+
+    expect(kept.result).toMatchObject({ partialReason: "model_error", error: "overloaded" });
+    expect(kept.notebook.values()).toEqual([{ n: 4 }]);
+    expect(kept.mock.calls.length).toBe(2);
+
+    const empty = await noted([{ error: new Error("overloaded") }]);
+
+    expect(empty.result).toMatchObject({ partialReason: "model_error", error: "overloaded" });
+    expect(empty.notebook.size).toBe(0);
+  });
+
+  test("a harness with a tool named like a notebook tool is refused before the first model call", async () => {
+    const mock = mockClient([{ text: "done" }]);
+
+    const run = new NoteClashHarness().runWithNotes(
+      "request",
+      { llm: mock.client, run: noRun(), limits: limits(), now: () => 0, log },
+      new Notebook({ entry: addInput, holds: "one number" }),
+    );
+
+    await expect(run).rejects.toThrow("the harness note-clash has a tool named write_note, which is a notebook tool");
+    expect(mock.calls.length).toBe(0);
+  });
+
+  test("without a notebook the harness runs as before: the answer format is sent and the final call is made", async () => {
+    const mock = mockClient([{ text: "done" }, { text: JSON.stringify({ n: 1 }) }]);
+
+    const result = await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+    });
+
+    expect(result).toMatchObject({ value: { n: 1 }, partialReason: undefined });
+    expect(mock.calls[0]?.tools?.map((tool) => tool.name)).toEqual(["read_file"]);
+    expect(mock.calls[1]?.responseFormat?.type).toBe("json");
   });
 });
 

@@ -30,6 +30,7 @@ export { ContextBase } from "./context/ContextBase.ts";
 export * from "./context/types/context.ts";
 export { Harness, harnessSpec } from "./harness/Harness.decorator.ts";
 export { HarnessBase } from "./harness/HarnessBase.ts";
+export { Notebook } from "./harness/Notebook.ts";
 export * from "./harness/types/harness.ts";
 export * from "./llm/types/llm.ts";
 export { ClassMetadata } from "./metadata/ClassMetadata.ts";
