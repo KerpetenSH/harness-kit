@@ -19,6 +19,7 @@ import type { z } from "zod";
 import { errorText } from "../../harness-kit-utils.ts";
 import type {
   CallUsage,
+  ClosingAnswer,
   FinalizeOutcome,
   LlmSession,
   LlmToolCall,
@@ -27,8 +28,14 @@ import type {
   ToolPhaseHooks,
   ToolPhaseOutcome,
 } from "../../llm/types/llm.ts";
-import type { CacheMarker } from "../provider/types/provider.ts";
-import type { CacheOptions, SessionOptions, ToolExecuteOptions, ToolOutputOptions } from "./types/adapter.ts";
+import type { CacheMarker, EffortOptions, SessionIdentity } from "../provider/types/provider.ts";
+import type {
+  CacheOptions,
+  ClosingStep,
+  SessionOptions,
+  ToolExecuteOptions,
+  ToolOutputOptions,
+} from "./types/adapter.ts";
 
 export class AiSdkSession implements LlmSession {
   private static readonly FINALIZE_ATTEMPTS = 3;
@@ -47,11 +54,14 @@ export class AiSdkSession implements LlmSession {
   private readonly options: SessionOptions;
   private readonly input: SessionInput;
   private readonly system: SystemModelMessage;
+  private readonly identity: SessionIdentity | undefined;
   private messages: ModelMessage[];
+  private closing: ClosingStep | undefined;
 
   public constructor(options: SessionOptions, input: SessionInput) {
     this.options = options;
     this.input = input;
+    this.identity = options.identity?.(crypto.randomUUID());
     this.system = { role: "system", content: input.instructions, ...AiSdkSession.marker(options.cache) };
     this.messages = [{ role: "user", content: input.context, ...AiSdkSession.marker(options.cache) }];
   }
@@ -127,13 +137,68 @@ export class AiSdkSession implements LlmSession {
     return copy;
   }
 
+  /**
+   * Sends the response format of `schema` but reads the answer as plain text, so that a tool step carries the final
+   * answer's format and still never fails on the text it ends with.
+   */
+  private static formatOnly(schema: z.ZodType<unknown>): Output.Output<string, string, never> {
+    return { ...Output.text(), responseFormat: Output.object({ schema }).responseFormat };
+  }
+
+  private static joined(
+    first: EffortOptions | undefined,
+    second: EffortOptions | undefined,
+  ): EffortOptions | undefined {
+    if (first === undefined) return second;
+    if (second === undefined) return first;
+
+    const joined: EffortOptions = { ...first };
+
+    for (const [provider, options] of Object.entries(second)) joined[provider] = { ...joined[provider], ...options };
+
+    return joined;
+  }
+
   private common() {
+    const providerOptions = AiSdkSession.joined(this.options.effort, this.identity?.providerOptions);
+
     return {
       model: this.options.model,
       ...(this.options.maxOutputTokens === undefined ? {} : { maxOutputTokens: this.options.maxOutputTokens }),
       maxRetries: this.options.maxRetries,
-      ...(this.options.effort === undefined ? {} : { providerOptions: this.options.effort }),
+      ...(this.identity === undefined ? {} : { headers: { ...this.identity.headers } }),
+      ...(providerOptions === undefined ? {} : { providerOptions }),
     };
+  }
+
+  private stepFormat(): z.ZodType<unknown> | undefined {
+    return this.options.formatOnEveryCall ? this.input.output : undefined;
+  }
+
+  private stepOutput() {
+    const schema = this.stepFormat();
+
+    return schema === undefined ? {} : { output: AiSdkSession.formatOnly(schema) };
+  }
+
+  private closingStep(steps: readonly StepResult<ToolSet>[], text: () => unknown): ClosingStep | undefined {
+    const last = steps.at(-1);
+
+    if (this.stepFormat() === undefined || last === undefined || last.toolCalls.length > 0) return undefined;
+
+    let closing: unknown;
+
+    try {
+      closing = text();
+    } catch (error) {
+      if (NoOutputGeneratedError.isInstance(error)) return undefined;
+
+      throw error;
+    }
+
+    if (typeof closing !== "string") throw new Error("the text of the step that ended the tool phase is no string");
+
+    return { text: closing, step: last };
   }
 
   public async runTools(hooks: ToolPhaseHooks, signal: AbortSignal): Promise<ToolPhaseOutcome> {
@@ -141,6 +206,7 @@ export class AiSdkSession implements LlmSession {
 
     const agent = new ToolLoopAgent({
       ...this.common(),
+      ...this.stepOutput(),
       instructions: this.system,
       tools: AiSdkSession.toolSet(this.input, hooks),
       toolChoice: "auto",
@@ -156,8 +222,12 @@ export class AiSdkSession implements LlmSession {
       onStepError: () => hooks.onUsage(AiSdkSession.UNKNOWN_USAGE),
     });
 
+    this.closing = undefined;
+
     try {
-      await agent.generate({ messages: [...this.messages], abortSignal: signal });
+      const result = await agent.generate({ messages: [...this.messages], abortSignal: signal });
+
+      this.closing = this.closingStep(result.steps, () => result.output);
 
       return { ok: true, steps };
     } catch (error) {
@@ -200,6 +270,28 @@ export class AiSdkSession implements LlmSession {
     const order = step.toolCalls.map((call) => call.toolCallId);
 
     this.messages = AiSdkSession.withAnswers(this.messages, cutOff, order);
+  }
+
+  public async closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined> {
+    const closing = this.closing;
+
+    if (closing === undefined) return undefined;
+
+    const { step } = closing;
+    const usage = AiSdkSession.usageOf(step.usage);
+
+    try {
+      const value = await Output.object({ schema: output }).parseCompleteOutput(
+        { text: closing.text },
+        { response: step.response, usage: step.usage, finishReason: step.finishReason },
+      );
+
+      return { ok: true, value, usage };
+    } catch (error) {
+      if (!NoObjectGeneratedError.isInstance(error)) throw error;
+
+      return { ok: false, error: AiSdkSession.message(error), usage };
+    }
   }
 
   public async finalize<T>(request: string, output: z.ZodType<T>, signal: AbortSignal): Promise<FinalizeOutcome<T>> {

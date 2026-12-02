@@ -21,4 +21,6 @@ export type {
   KeyProvider,
   ModelSettings,
   Provider,
+  SessionIdentity,
+  SessionIdentitySource,
 } from "./provider/types/provider.ts";

@@ -49,15 +49,42 @@ export type FinalizeOutcome<T> =
       readonly usage: readonly CallUsage[];
     };
 
+/**
+ * The answer written by the model step that ended the tool phase, checked against the final answer's schema as
+ * `finalize` checks its answer. `usage` is the usage of that step, which the tool phase already reported through
+ * `onUsage`; it is given again only to describe the answer, not to be counted a second time.
+ */
+export type ClosingAnswer<T> =
+  | { readonly ok: true; readonly value: T; readonly usage: CallUsage }
+  | { readonly ok: false; readonly error: string; readonly usage: CallUsage };
+
 export interface SessionInput {
   readonly instructions: string;
   readonly context: string;
   readonly tools: readonly ToolSpec[];
+  /**
+   * The schema of the final answer, the same one `finalize` gets later. A session whose provider keeps the output
+   * format in its prompt cache key sends it on every call, from the first tool step, so that the final answer reads
+   * the cached prefix of the tool steps, and the text the model ends the tool phase with can be taken as the answer
+   * (`closingAnswer`). Without it the tool steps send no format.
+   */
+  readonly output?: z.ZodType<unknown>;
 }
 
 export interface LlmSession {
   runTools(hooks: ToolPhaseHooks, signal: AbortSignal): Promise<ToolPhaseOutcome>;
   finalize<T>(request: string, output: z.ZodType<T>, signal: AbortSignal): Promise<FinalizeOutcome<T>>;
+  /**
+   * The answer the model wrote in the step that ended the tool phase, when the session sent the final answer's format
+   * on every tool step and the last `runTools` ended because the model answered with text instead of calling a tool.
+   * `undefined` in every other case: no format on the tool steps, a tool phase that a stop condition, an error or an
+   * abort ended, or a last step that called a tool or wrote no text. A valid answer replaces the final call; an
+   * invalid one is reported with its error, and the caller then makes the final call. Required, so that a session
+   * that wraps another cannot lose the closing answer by leaving the method out: a wrapper forwards it to the session
+   * it wraps, and a session that never offers one returns `undefined`. `HarnessBase` refuses a session without it
+   * before the first model call.
+   */
+  closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined>;
 }
 
 export interface LlmAdapter {

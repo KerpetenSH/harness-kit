@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import type { z } from "zod";
+import { AiSdkAdapter } from "../../src/ai-sdk/index.ts";
 import { Budget } from "../../src/budget/Budget.ts";
-import { Run } from "../../src/index.ts";
+import { type CallUsage, type LlmAdapter, type LlmSession, Run, type ToolPhaseHooks } from "../../src/index.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
 import {
   bodies,
@@ -11,13 +13,69 @@ import {
   noRun,
   promptText,
   resetRecords,
+  scriptedModel,
   spyToolbox,
   toolAnswers,
 } from "../harness-kit-utils.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
+import { RecordingSession } from "./RecordingSession.ts";
 import { TestHarness } from "./TestHarness.ts";
 
 const read = (path: string) => ({ name: "read_file", input: { path } });
+
+const KNOWN_USAGE: CallUsage = { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+function formatted(script: Parameters<typeof scriptedModel>[0], formatOnEveryCall = true) {
+  const scripted = scriptedModel(script);
+
+  const llm = new AiSdkAdapter({
+    model: scripted.model,
+    provider: "openai",
+    modelId: "m",
+    maxRetries: 0,
+    formatOnEveryCall,
+  });
+
+  return { scripted, llm };
+}
+
+async function answered(llm: LlmAdapter, limitOverrides = {}) {
+  const captured = capturingLogger();
+
+  const result = await new TestHarness().run("request", {
+    llm,
+    run: noRun(),
+    limits: limits(limitOverrides),
+    now: () => 0,
+    log: captured.log,
+  });
+
+  return { result, lines: captured.lines };
+}
+
+function wrapped(inner: LlmAdapter, wrap: (session: LlmSession) => LlmSession): LlmAdapter {
+  return { provider: inner.provider, model: inner.model, start: (input) => wrap(inner.start(input)) };
+}
+
+function fakeSession(runTools: LlmSession["runTools"], asked: { closing: number; final: number }): LlmAdapter {
+  return {
+    provider: "fake",
+    model: "fake-model",
+    start: () => ({
+      runTools,
+      closingAnswer: async (output) => {
+        asked.closing++;
+
+        return { ok: true, value: output.parse({ n: 1 }), usage: KNOWN_USAGE };
+      },
+      finalize: async (_request, output) => {
+        asked.final++;
+
+        return { ok: true, value: output.parse({ n: 2 }), usage: [KNOWN_USAGE] };
+      },
+    }),
+  };
+}
 
 function run(script: Parameters<typeof mockClient>[0], limitOverrides = {}, now: () => number = () => 0) {
   const mock = mockClient(script);
@@ -312,6 +370,258 @@ describe("agent loop", () => {
   });
 });
 
+describe("output format on every call", () => {
+  test("the harness gives the session its output: every call sends the final answer's format and the answer is still checked three times", async () => {
+    const scripted = scriptedModel([
+      { toolCalls: [read("a.ts")] },
+      { text: "done" },
+      { text: "{}" },
+      { text: '{"n":4}' },
+    ]);
+
+    const llm = new AiSdkAdapter({
+      model: scripted.model,
+      provider: "openai",
+      modelId: "m",
+      maxRetries: 0,
+      formatOnEveryCall: true,
+    });
+
+    const r = await new TestHarness().run("request", { llm, run: noRun(), limits: limits(), now: () => 0, log });
+
+    expect(r).toMatchObject({ value: { n: 4 }, partialReason: undefined, steps: 2 });
+    expect(scripted.calls).toHaveLength(4);
+
+    const format = scripted.calls[3]?.responseFormat;
+
+    expect(format).toMatchObject({ type: "json", schema: { type: "object" } });
+
+    for (const call of scripted.calls) expect(call.responseFormat).toEqual(format);
+
+    expect(scripted.calls.map((call) => call.toolChoice)).toEqual([
+      { type: "auto" },
+      { type: "auto" },
+      { type: "none" },
+      { type: "none" },
+    ]);
+  });
+
+  test("without formatOnEveryCall the tool steps send no format and only the final answer does", async () => {
+    const { result, mock } = run([{ toolCalls: [read("a.ts")] }, { text: "done" }, { text: '{"n":1}' }]);
+
+    expect(await result).toMatchObject({ value: { n: 1 } });
+    expect(mock.calls.map((call) => call.responseFormat?.type)).toEqual([undefined, undefined, "json"]);
+  });
+});
+
+describe("answer from the closing step", () => {
+  test("a closing text that fits the output is the answer: no final call, and the final answer line says closing_step with the closing step's usage", async () => {
+    const { scripted, llm } = formatted([
+      [{ toolCalls: [read("a.ts")] }, { input: 900, output: 20, cacheRead: 0, cacheWrite: 800 }],
+      [{ text: '{"n":5}' }, { input: 950, output: 7, cacheRead: 896, cacheWrite: 0 }],
+    ]);
+
+    const { result, lines } = await answered(llm);
+
+    expect(result).toMatchObject({ value: { n: 5 }, partialReason: undefined, error: undefined, steps: 2 });
+    expect(scripted.calls).toHaveLength(2);
+    expect(scripted.calls.map((call) => call.toolChoice)).toEqual([{ type: "auto" }, { type: "auto" }]);
+    expect(lines.filter((line) => line.message === "closing step is no answer")).toEqual([]);
+
+    expect(lines.find((line) => line.message === "final answer")?.fields).toEqual({
+      harness: "test",
+      source: "closing_step",
+      ok: true,
+      ms: 0,
+      attempts: 1,
+      input_tokens: 950,
+      output_tokens: 7,
+      cache_read_tokens: 896,
+      cache_write_tokens: 0,
+    });
+  });
+
+  test("the run's usage counts the closing step once", async () => {
+    const { llm } = formatted([
+      [{ toolCalls: [read("a.ts")] }, { input: 900, output: 20 }],
+      [{ text: '{"n":5}' }, { input: 950, output: 7 }],
+    ]);
+
+    const { result } = await answered(llm);
+
+    expect(result.usage.map((call) => call.inputTokens)).toEqual([900, 950]);
+    expect(result.totals).toMatchObject({ calls: 2, inputTokens: 1850, outputTokens: 27 });
+  });
+
+  test("a closing text that is no JSON or does not fit the schema is logged, and the final call is made with the same request and tries as without the closing step", async () => {
+    for (const closing of ["looked around", '{"n":"x"}']) {
+      const script = [{ text: closing }, { text: "{}" }, { text: "[]" }, { text: '{"n":4}' }];
+      const on = formatted(script);
+      const off = formatted(script, false);
+      const { result, lines } = await answered(on.llm);
+
+      await answered(off.llm);
+
+      expect(result).toMatchObject({ value: { n: 4 }, partialReason: undefined, steps: 1 });
+      expect(on.scripted.calls).toHaveLength(4);
+
+      const request = (call: (typeof on.scripted.calls)[number] | undefined) => ({
+        prompt: call?.prompt,
+        tools: call?.tools,
+        toolChoice: call?.toolChoice,
+        responseFormat: call?.responseFormat,
+      });
+
+      expect(on.scripted.calls.slice(1).map(request)).toEqual(off.scripted.calls.slice(1).map(request));
+      expect(promptText(on.scripted.calls[1])).toContain("report now");
+
+      const refused = lines.filter((line) => line.message === "closing step is no answer");
+
+      expect(refused).toHaveLength(1);
+      expect(refused[0]?.level).toBe("info");
+      expect(refused[0]?.fields.error).toContain(closing === "looked around" ? "could not parse" : "did not match");
+
+      expect(lines.find((line) => line.message === "final answer")?.fields).toMatchObject({
+        source: "final_call",
+        ok: true,
+        attempts: 3,
+        input_tokens: 300,
+      });
+
+      expect(result.usage).toHaveLength(4);
+    }
+  });
+
+  test("three failed final calls after a closing text that is no answer still end as no value and model_error", async () => {
+    const { scripted, llm } = formatted([{ text: "done" }, { text: "{}" }, { text: "[]" }, { text: '{"n":"x"}' }]);
+
+    const { result } = await answered(llm);
+
+    expect(result).toMatchObject({ value: undefined, partialReason: "model_error" });
+    expect(scripted.calls).toHaveLength(4);
+  });
+
+  test("a tool call budget hit keeps the final call", async () => {
+    const { scripted, llm } = formatted([{ toolCalls: [read("a"), read("b")] }, { text: '{"n":10}' }]);
+
+    const { result, lines } = await answered(llm, { maxToolCalls: 1 });
+
+    expect(result).toMatchObject({ value: { n: 10 }, partialReason: "tool_call_budget" });
+    expect(scripted.calls[1]?.toolChoice).toEqual({ type: "none" });
+    expect(lines.find((line) => line.message === "final answer")?.fields.source).toBe("final_call");
+  });
+
+  test("a model error in the tool phase keeps the final call", async () => {
+    const { scripted, llm } = formatted([
+      { toolCalls: [read("a")] },
+      { error: new Error("overloaded") },
+      { text: '{"n":6}' },
+    ]);
+
+    const { result, lines } = await answered(llm);
+
+    expect(result).toMatchObject({ value: { n: 6 }, partialReason: "model_error", error: "overloaded" });
+    expect(scripted.calls[2]?.toolChoice).toEqual({ type: "none" });
+    expect(lines.find((line) => line.message === "final answer")?.fields.source).toBe("final_call");
+  });
+
+  test("a session that offers a closing answer is not asked for it when the tool phase ended at the tool call budget, the time budget or a model error", async () => {
+    const phases: LlmSession["runTools"][] = [
+      async (hooks) => {
+        await hooks.runTool({ id: "1", name: "read_file", input: { path: "a" } });
+        await hooks.runTool({ id: "2", name: "read_file", input: { path: "b" } });
+
+        return { ok: true, steps: 1 };
+      },
+      async () => ({ ok: false, kind: "aborted", error: "late", steps: 1 }),
+      async () => ({ ok: false, kind: "model_error", error: "down", steps: 1 }),
+    ];
+
+    const reasons: (string | undefined)[] = [];
+
+    for (const phase of phases) {
+      const asked = { closing: 0, final: 0 };
+      const { result } = await answered(fakeSession(phase, asked), { maxToolCalls: 1 });
+
+      reasons.push(result.partialReason);
+
+      expect(asked).toEqual({ closing: 0, final: 1 });
+      expect(result.value).toEqual({ n: 2 });
+    }
+
+    expect(reasons).toEqual(["tool_call_budget", "time_budget", "model_error"]);
+  });
+
+  test("a session that offers a closing answer gives it after a tool phase the model ended", async () => {
+    const asked = { closing: 0, final: 0 };
+    const { result } = await answered(fakeSession(async () => ({ ok: true, steps: 1 }), asked));
+
+    expect(asked).toEqual({ closing: 1, final: 0 });
+    expect(result.value).toEqual({ n: 1 });
+    expect(result.usage).toEqual([]);
+  });
+
+  test("a wrapping session that does not forward closingAnswer is refused before the first model call", async () => {
+    const { scripted, llm } = formatted([{ toolCalls: [read("a.ts")] }, { text: '{"n":5}' }, { text: '{"n":6}' }]);
+
+    const forgetful = wrapped(
+      llm,
+      (inner) =>
+        ({
+          runTools: (hooks: ToolPhaseHooks, signal: AbortSignal) => inner.runTools(hooks, signal),
+          finalize: <T>(request: string, output: z.ZodType<T>, signal: AbortSignal) =>
+            inner.finalize(request, output, signal),
+        }) as unknown as LlmSession,
+    );
+
+    await expect(answered(forgetful)).rejects.toThrow(
+      "the session of the model client openai/m has no closingAnswer; a session that wraps another must forward it",
+    );
+
+    expect(scripted.calls).toHaveLength(0);
+  });
+
+  test("a recording wrapper that forwards closingAnswer gets the closing step answer and records every call once", async () => {
+    const { scripted, llm } = formatted([
+      [{ toolCalls: [read("a.ts")] }, { input: 900, output: 20 }],
+      [{ text: '{"n":5}' }, { input: 950, output: 7 }],
+    ]);
+
+    const sessions: RecordingSession[] = [];
+
+    const recording = wrapped(llm, (inner) => {
+      const session = new RecordingSession(inner);
+
+      sessions.push(session);
+
+      return session;
+    });
+
+    const { result, lines } = await answered(recording);
+
+    expect(result.value).toEqual({ n: 5 });
+    expect(scripted.calls).toHaveLength(2);
+    expect(lines.find((line) => line.message === "final answer")?.fields.source).toBe("closing_step");
+    expect(sessions[0]?.usage).toEqual([...result.usage]);
+  });
+
+  test("without formatOnEveryCall a closing text that fits is not taken: the final call is made as before", async () => {
+    const { scripted, llm } = formatted([{ toolCalls: [read("a")] }, { text: '{"n":5}' }, { text: '{"n":6}' }], false);
+
+    const { result, lines } = await answered(llm);
+
+    expect(result).toMatchObject({ value: { n: 6 }, partialReason: undefined });
+    expect(scripted.calls).toHaveLength(3);
+    expect(scripted.calls.map((call) => call.responseFormat?.type)).toEqual([undefined, undefined, "json"]);
+    expect(lines.filter((line) => line.message === "closing step is no answer")).toEqual([]);
+
+    expect(lines.find((line) => line.message === "final answer")?.fields).toMatchObject({
+      source: "final_call",
+      attempts: 1,
+    });
+  });
+});
+
 describe("progress lines", () => {
   test("every listed tool is offered to the model, and each tool call, model step and the final answer is logged", async () => {
     resetRecords();
@@ -372,9 +682,67 @@ describe("progress lines", () => {
       {
         level: "info",
         message: "final answer",
-        fields: { harness: "test-with-grep", ok: true, ms: 0, attempts: 1, input_tokens: 100, output_tokens: 10 },
+        fields: {
+          harness: "test-with-grep",
+          source: "final_call",
+          ok: true,
+          ms: 0,
+          attempts: 1,
+          input_tokens: 100,
+          output_tokens: 10,
+        },
       },
     ]);
+  });
+
+  test("the model step and final answer lines hold the cache read and cache write tokens", async () => {
+    const mock = mockClient([
+      [{ toolCalls: [read("a.ts")] }, { input: 900, output: 20, cacheRead: 0, cacheWrite: 800 }],
+      [{ text: "done" }, { input: 950, output: 5, cacheRead: 896, cacheWrite: 0 }],
+      [{ text: '{"n":1}' }, { input: 1000, output: 8, cacheRead: 768, cacheWrite: 128 }],
+    ]);
+
+    const captured = capturingLogger();
+
+    await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log: captured.log,
+    });
+
+    const timed = captured.lines.filter((line) => line.message === "model step" || line.message === "final answer");
+
+    expect(timed.map((line) => [line.message, line.fields.cache_read_tokens, line.fields.cache_write_tokens])).toEqual([
+      ["model step", 0, 800],
+      ["model step", 896, 0],
+      ["final answer", 768, 128],
+    ]);
+  });
+
+  test("the final answer line leaves the cache tokens out when the usage of an attempt is not known", async () => {
+    const mock = mockClient([
+      { text: "done" },
+      [{ text: "not json" }, { cacheRead: 100, cacheWrite: 5 }],
+      [{ text: '{"n":1}' }, { input: 1000, output: 8, cacheRead: 768, cacheWrite: 128 }],
+    ]);
+
+    const captured = capturingLogger();
+
+    await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log: captured.log,
+    });
+
+    const final = captured.lines.find((line) => line.message === "final answer");
+
+    expect(final?.fields).toMatchObject({ attempts: 2, input_tokens: undefined });
+    expect(final?.fields.cache_read_tokens).toBeUndefined();
+    expect(final?.fields.cache_write_tokens).toBeUndefined();
   });
 
   test("a model step line holds the time since the step before it, and the final answer line its own time", async () => {

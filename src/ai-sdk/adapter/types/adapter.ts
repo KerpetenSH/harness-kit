@@ -1,6 +1,12 @@
-import type { LanguageModel } from "ai";
+import type { LanguageModel, StepResult, ToolSet } from "ai";
 import type { LlmToolResult } from "../../../llm/types/llm.ts";
-import type { CacheMarker, EffortOptions, ModelSettings, Provider } from "../../provider/types/provider.ts";
+import type {
+  CacheMarker,
+  EffortOptions,
+  ModelSettings,
+  Provider,
+  SessionIdentitySource,
+} from "../../provider/types/provider.ts";
 
 export interface AiSdkAdapterOptions {
   readonly model: Exclude<LanguageModel, string>;
@@ -10,6 +16,18 @@ export interface AiSdkAdapterOptions {
   readonly cache?: CacheMarker;
   readonly effort?: EffortOptions;
   readonly maxRetries?: number;
+  /**
+   * Makes what every request of a session carries from the id the session makes for itself; without it nothing is
+   * added. `AiSdkAdapter.fromSettings` sets it to the provider adapter's `sessionIdentity`.
+   */
+  readonly identity?: SessionIdentitySource;
+  /**
+   * Whether every request of a session sends the final answer's output format from the first tool step on, when the
+   * session knows it at the start (`SessionInput.output`); the session then offers the text the model ends the tool
+   * phase with as the answer (`closingAnswer`). `false` unless set; `AiSdkAdapter.fromSettings` sets it to the provider
+   * adapter's `formatOnEveryCall`.
+   */
+  readonly formatOnEveryCall?: boolean;
 }
 
 export interface AiSdkSettings extends ModelSettings {
@@ -22,6 +40,8 @@ export interface SessionOptions {
   readonly cache: CacheMarker | undefined;
   readonly effort: EffortOptions | undefined;
   readonly maxRetries: number;
+  readonly identity: SessionIdentitySource | undefined;
+  readonly formatOnEveryCall: boolean;
 }
 
 export interface CacheOptions {
@@ -34,4 +54,10 @@ export interface ToolExecuteOptions {
 
 export interface ToolOutputOptions {
   output: LlmToolResult;
+}
+
+/** The text the model ended the tool phase with, as the final call would read it, and the step that wrote it. */
+export interface ClosingStep {
+  readonly text: string;
+  readonly step: StepResult<ToolSet>;
 }

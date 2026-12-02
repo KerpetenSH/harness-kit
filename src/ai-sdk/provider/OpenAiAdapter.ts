@@ -15,6 +15,11 @@ export class OpenAiAdapter extends ProviderAdapter {
     super(defaultBaseUrl);
   }
 
+  /** The default endpoint is the Responses API; another base URL gets Chat Completions and no format on its tool steps. */
+  public override formatOnEveryCall(settings: ModelSettings): boolean {
+    return settings.baseUrl === undefined;
+  }
+
   public override effortOptions(effort: Effort): EffortOptions {
     return {
       openai: { reasoningEffort: effort, reasoningSummary: null } satisfies OpenAILanguageModelChatOptions &

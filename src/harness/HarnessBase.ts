@@ -3,7 +3,7 @@ import { Budget } from "../budget/Budget.ts";
 import type { PartialReason } from "../budget/types/budget.ts";
 import { UsageTally } from "../budget/UsageTally.ts";
 import { briefInput } from "../harness-kit-utils.ts";
-import type { ToolPhaseOutcome } from "../llm/types/llm.ts";
+import type { LlmSession, ToolPhaseOutcome } from "../llm/types/llm.ts";
 import type { Run } from "../run/Run.ts";
 import { RunScope } from "../run/RunScope.ts";
 import type { RunFailure } from "../run/types/run.ts";
@@ -11,7 +11,7 @@ import { toolSpec } from "../tool/Tool.decorator.ts";
 import { Toolbox } from "../tool/Toolbox.ts";
 import type { BoundTool, ToolOutcome } from "../tool/types/tool.ts";
 import { harnessSpec } from "./Harness.decorator.ts";
-import type { HarnessOptions, HarnessRun, HarnessSpec } from "./types/harness.ts";
+import type { FinalAnswer, HarnessLogger, HarnessOptions, HarnessRun, HarnessSpec } from "./types/harness.ts";
 
 /**
  * Runs a model with the harness's tools on one request. A harness keeps no state of a run: everything a run needs comes
@@ -34,6 +34,15 @@ import type { HarnessOptions, HarnessRun, HarnessSpec } from "./types/harness.ts
  * process it started keeps running until it ends or the program exits, so a capability that starts programs still
  * bounds them itself. What the tool returns or throws later is dropped: it reaches neither the model, the usage nor
  * the log. A run it fails later by a build that throws is still a failed run for whatever runs in it next.
+ *
+ * The answer comes from a separate final call that sends `finalizeRequest` and checks the reply against `output`, up to
+ * three times. One case skips it: when the session sends the answer's format on every tool step (the provider
+ * adapter's `formatOnEveryCall`) and the model ended the tool phase by writing text, not by hitting a limit or an
+ * error, that text is checked against `output` the same way and, when it fits, is the answer. When it does not fit,
+ * `closing step is no answer` is logged with the error and the final call is made as usual. The `final answer` log
+ * line says which way the answer came in `source` (`closing_step` or `final_call`); for `closing_step` its `attempts`
+ * is 1 and its token fields are those of the closing step, which the run's usage counts once, as a model step. A
+ * session without `closingAnswer`, such as a wrapper that does not forward it, is refused before the first model call.
  */
 export abstract class HarnessBase<
   Request = unknown,
@@ -89,6 +98,25 @@ export abstract class HarnessBase<
     }
   }
 
+  private async finalAnswer(
+    session: LlmSession,
+    reason: PartialReason | undefined,
+    budget: Budget,
+    log: HarnessLogger,
+  ): Promise<FinalAnswer<Output>> {
+    const closing = reason === undefined ? await session.closingAnswer(this.output) : undefined;
+
+    if (closing?.ok === true) {
+      return { source: "closing_step", outcome: { ok: true, value: closing.value, usage: [closing.usage] } };
+    }
+
+    if (closing !== undefined) log.info("closing step is no answer", { harness: this.spec.name, error: closing.error });
+
+    const outcome = await session.finalize(this.finalizeRequest, this.output, AbortSignal.timeout(budget.finalizeMs()));
+
+    return { source: "final_call", outcome };
+  }
+
   public bind(tools: readonly BoundTool[]): void {
     if (this.tools !== undefined) throw new Error(`the harness ${this.spec.name} already has its tools`);
 
@@ -118,7 +146,14 @@ export abstract class HarnessBase<
     const context = this.context(request, options);
     const budget = new Budget(limits, now);
     const usage = new UsageTally();
-    const session = llm.start({ instructions, context, tools: toolbox.specs });
+    const session = llm.start({ instructions, context, tools: toolbox.specs, output: this.output });
+
+    if (typeof session.closingAnswer !== "function") {
+      throw new Error(
+        `the session of the model client ${llm.provider}/${llm.model} has no closingAnswer; a session that wraps another must forward it`,
+      );
+    }
+
     let reason: PartialReason | undefined = budget.beforeStep();
     let error: string | undefined;
     let thrown: RunFailure | undefined;
@@ -209,6 +244,7 @@ export abstract class HarnessBase<
                 input_tokens: call.inputTokens,
                 output_tokens: call.outputTokens,
                 cache_read_tokens: call.cacheReadTokens,
+                cache_write_tokens: call.cacheWriteTokens,
               });
 
               stepStart = end;
@@ -238,18 +274,22 @@ export abstract class HarnessBase<
     if (reason !== undefined) log.warn("agent stopped early", { reason, steps, tool_calls: budget.toolCalls });
 
     const finalStart = now();
-    const final = await session.finalize(this.finalizeRequest, this.output, AbortSignal.timeout(budget.finalizeMs()));
+    const answer = await this.finalAnswer(session, reason, budget, log);
+    const final = answer.outcome;
     const finalTotals = new UsageTally(final.usage).totals;
 
-    usage.add(final.usage);
+    if (answer.source === "final_call") usage.add(final.usage);
 
     log.info("final answer", {
       harness: this.spec.name,
+      source: answer.source,
       ok: final.ok,
       ms: now() - finalStart,
       attempts: finalTotals.calls,
       input_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.inputTokens,
       output_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.outputTokens,
+      cache_read_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.cacheReadTokens,
+      cache_write_tokens: finalTotals.unknownCounts > 0 ? undefined : finalTotals.cacheWriteTokens,
     });
 
     const counts = { toolCalls: budget.toolCalls, steps, usage: usage.calls, totals: usage.totals };

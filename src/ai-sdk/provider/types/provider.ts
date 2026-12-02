@@ -12,6 +12,15 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export type EffortOptions = Record<string, Record<string, JSONValue>>;
 
+/** What a provider adds to every request of one session so that it can tell that session's requests apart. */
+export interface SessionIdentity {
+  readonly headers: Record<string, string>;
+  readonly providerOptions: Record<string, Record<string, JSONValue>>;
+}
+
+/** Turns the id a session made for itself into what the provider sends with each of its requests. */
+export type SessionIdentitySource = (sessionId: string) => SessionIdentity | undefined;
+
 export interface ModelSettings {
   readonly provider: Provider;
   readonly model: string;

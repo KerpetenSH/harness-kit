@@ -1,5 +1,5 @@
 import type { LanguageModel } from "ai";
-import type { CacheMarker, Effort, EffortOptions, ModelSettings, Provider } from "./types/provider.ts";
+import type { CacheMarker, Effort, EffortOptions, ModelSettings, Provider, SessionIdentity } from "./types/provider.ts";
 
 export abstract class ProviderAdapter {
   public abstract readonly provider: Provider;
@@ -19,6 +19,27 @@ export abstract class ProviderAdapter {
 
   public cacheMarker(_settings: ModelSettings): CacheMarker | undefined {
     return undefined;
+  }
+
+  /**
+   * What every request of one session carries so that the provider can tell that session apart, such as a prompt
+   * cache key. `sessionId` is made by the session and stays the same for all of its requests. A provider that needs
+   * none returns `undefined`, and its requests stay as they are.
+   */
+  public sessionIdentity(_sessionId: string): SessionIdentity | undefined {
+    return undefined;
+  }
+
+  /**
+   * Whether every request of a session sends the final answer's output format, from the first tool step on. The final
+   * answer then changes no part of the request that the provider's prompt cache keys on, and reads the prefix the tool
+   * steps wrote, and the text the model ends the tool phase with is in the answer's format, so the session offers it
+   * as the answer (`LlmSession.closingAnswer`) and a fitting one needs no final call. Only for an API that keys its
+   * cache on the output format and lets the model call tools while a format is set, as the OpenAI Responses API does.
+   * `false` unless a provider adapter says otherwise.
+   */
+  public formatOnEveryCall(_settings: ModelSettings): boolean {
+    return false;
   }
 
   public abstract effortOptions(effort: Effort): EffortOptions;

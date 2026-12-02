@@ -1,5 +1,5 @@
 import type { BudgetLimits, PartialReason, UsageTotals } from "../../budget/types/budget.ts";
-import type { CallUsage, LlmAdapter } from "../../llm/types/llm.ts";
+import type { CallUsage, FinalizeOutcome, LlmAdapter } from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
 import type { ToolClass } from "../../tool/types/tool.ts";
 
@@ -37,4 +37,15 @@ export interface HarnessRun<T> {
   readonly steps: number;
   readonly usage: readonly CallUsage[];
   readonly totals: UsageTotals;
+}
+
+/**
+ * Where a harness run's answer came from: `closing_step` is the text the model ended the tool phase with, taken when
+ * it fits the output schema; `final_call` is the separate final call that asks for the answer.
+ */
+export type AnswerSource = "closing_step" | "final_call";
+
+export interface FinalAnswer<T> {
+  readonly source: AnswerSource;
+  readonly outcome: FinalizeOutcome<T>;
 }

@@ -15,6 +15,8 @@ const INPUT = {
 
 const OUTPUT = z.strictObject({ n: z.int() });
 
+const WITH_OUTPUT = { ...INPUT, output: OUTPUT };
+
 const UNSUPPORTED = [
   "background",
   "conversation",
@@ -110,6 +112,12 @@ function toolCallEvents() {
     },
     completed(),
   ];
+}
+
+function withoutTurn(body: Record<string, unknown>): Record<string, unknown> {
+  const { input: _input, tool_choice: _toolChoice, ...rest } = body;
+
+  return rest;
 }
 
 function failed(code: string): Record<string, unknown> {
@@ -233,8 +241,6 @@ describe("ChatGptAdapter", () => {
       expect(roles[0]).toBe("developer");
       expect(headers.authorization).toBe(`Bearer ${TOKEN}`);
       expect(Object.keys(headers)).not.toContain("originator");
-      expect(Object.keys(headers)).not.toContain("session-id");
-      expect(Object.keys(headers)).not.toContain("thread-id");
       expect(Object.keys(headers)).not.toContain("chatgpt-account-id");
     }
 
@@ -249,6 +255,211 @@ describe("ChatGptAdapter", () => {
     expect(seen[0]?.body.include).toEqual(["reasoning.encrypted_content"]);
     expect(replayed).toContain("call_1");
     expect(tokenCalls).toBe(3);
+  });
+
+  test("every request of one session carries the same id as prompt_cache_key and in the session-id and thread-id headers", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents("looked")));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(INPUT);
+
+    await session.runTools(hooks(), signal());
+    await session.finalize("answer now", OUTPUT, signal());
+
+    expect(seen).toHaveLength(3);
+
+    const key = seen[0]?.body.prompt_cache_key;
+
+    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+    for (const { body, headers } of seen) {
+      expect(body.prompt_cache_key).toBe(key as string);
+      expect(headers["session-id"]).toBe(key as string);
+      expect(headers["thread-id"]).toBe(key as string);
+    }
+  });
+
+  test("the final answer sends the same text format, tools, instructions, input prefix and prompt cache key as the tool steps", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents('{"n":3}')));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(WITH_OUTPUT);
+    const tools = await session.runTools(hooks(), signal());
+    const final = await session.finalize("answer now", OUTPUT, signal());
+
+    expect(tools).toEqual({ ok: true, steps: 2 });
+    expect(final).toMatchObject({ ok: true, value: { n: 3 } });
+    expect(seen).toHaveLength(3);
+
+    const [first, second, last] = seen.map((request) => request.body);
+
+    expect(last?.text).toEqual({
+      format: {
+        type: "json_schema",
+        strict: false,
+        name: "response",
+        schema: expect.objectContaining({ type: "object", required: ["n"] }),
+      },
+    });
+
+    for (const body of [first, second]) {
+      expect(body?.text).toEqual(last?.text);
+      expect(body?.tools).toEqual(last?.tools);
+      expect(body?.prompt_cache_key).toBe(last?.prompt_cache_key as string);
+      expect(withoutTurn(body ?? {})).toEqual(withoutTurn(last ?? {}));
+    }
+
+    const firstInput = first?.input as unknown[];
+    const secondInput = second?.input as unknown[];
+    const lastInput = last?.input as unknown[];
+
+    expect(firstInput[0]).toEqual({ role: "developer", content: "system text" });
+    expect(secondInput.slice(0, firstInput.length)).toEqual(firstInput);
+    expect(lastInput.slice(0, secondInput.length)).toEqual(secondInput);
+    expect(lastInput.length).toBe(secondInput.length + 2);
+    expect(JSON.stringify(lastInput.slice(secondInput.length))).toContain("answer now");
+    expect([first?.tool_choice, second?.tool_choice, last?.tool_choice]).toEqual(["auto", "auto", "none"]);
+  });
+
+  test("a tool step that ends with text that is no answer still ends the tool phase, and a bad final answer is tried again with the same request", async () => {
+    script(sse(textEvents("looked around")));
+    script(sse(textEvents('{"n":"three"}')));
+    script(sse(textEvents("not json")));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(WITH_OUTPUT);
+    const tools = await session.runTools(hooks(), signal());
+    const final = await session.finalize("answer now", OUTPUT, signal());
+
+    expect(tools).toEqual({ ok: true, steps: 1 });
+    expect(final).toMatchObject({ ok: true, value: { n: 3 } });
+    expect(final.usage).toHaveLength(3);
+    expect(seen).toHaveLength(4);
+
+    const [step, ...attempts] = seen.map((request) => request.body);
+
+    for (const attempt of attempts) {
+      expect(attempt).toEqual(attempts[0] as Record<string, unknown>);
+      expect(withoutTurn(attempt)).toEqual(withoutTurn(step ?? {}));
+    }
+  });
+
+  test("three final answers that fail the schema end as invalid output", async () => {
+    script(sse(textEvents('{"n":1}')));
+    script(sse(textEvents("{}")));
+    script(sse(textEvents("[]")));
+    script(sse(textEvents('{"n":"x"}')));
+
+    const session = client(adapter()).start(WITH_OUTPUT);
+
+    await session.runTools(hooks(), signal());
+
+    const final = await session.finalize("answer now", OUTPUT, signal());
+
+    expect(final).toMatchObject({ ok: false, kind: "invalid_output" });
+    expect(final.usage).toHaveLength(3);
+    expect(seen).toHaveLength(4);
+  });
+
+  test("a session started without the output schema sends no format on its tool steps", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents("looked")));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(INPUT);
+
+    await session.runTools(hooks(), signal());
+    await session.finalize("answer now", OUTPUT, signal());
+
+    expect(seen.map((request) => "text" in request.body)).toEqual([false, false, true]);
+  });
+
+  test("the text a session ends its tool phase with is read as the final answer is read, without a final call", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents('{"n":3}')));
+
+    const session = client(adapter()).start(WITH_OUTPUT);
+
+    expect(await session.runTools(hooks(), signal())).toEqual({ ok: true, steps: 2 });
+
+    expect(await session.closingAnswer(OUTPUT)).toMatchObject({
+      ok: true,
+      value: { n: 3 },
+      usage: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0 },
+    });
+
+    expect(seen).toHaveLength(2);
+  });
+
+  test("a closing text that is no JSON or does not fit the schema is no answer, with the error the final call would give", async () => {
+    for (const [text, error] of [
+      ["looked around", "could not parse"],
+      ['{"n":"x"}', "did not match schema"],
+    ]) {
+      script(sse(textEvents(text ?? "")));
+
+      const session = client(adapter()).start(WITH_OUTPUT);
+
+      await session.runTools(hooks(), signal());
+
+      const closing = await session.closingAnswer(OUTPUT);
+
+      expect(closing).toMatchObject({ ok: false, usage: { inputTokens: 7, outputTokens: 3 } });
+      expect(closing?.ok === false ? closing.error : "").toContain(error ?? "");
+    }
+  });
+
+  test("there is no closing answer after a tool phase that stopped after a tool step or failed, or in a session that sends no format on its tool steps", async () => {
+    script(sse(toolCallEvents()));
+
+    const stopped = client(adapter()).start(WITH_OUTPUT);
+
+    await stopped.runTools({ ...hooks(), shouldStop: () => true }, signal());
+
+    expect(await stopped.closingAnswer(OUTPUT)).toBeUndefined();
+
+    script(sse(textEvents('{"n":3}', null)));
+
+    const failed = client(adapter()).start(WITH_OUTPUT);
+
+    expect(await failed.runTools(hooks(), signal())).toMatchObject({ ok: false });
+    expect(await failed.closingAnswer(OUTPUT)).toBeUndefined();
+
+    script(sse(textEvents('{"n":3}')));
+
+    const plain = client(adapter()).start(INPUT);
+
+    await plain.runTools(hooks(), signal());
+
+    expect(await plain.closingAnswer(OUTPUT)).toBeUndefined();
+  });
+
+  test("two sessions of one adapter carry different ids, and the effort still reaches the request", async () => {
+    const plan = adapter();
+
+    const effortClient = AiSdkAdapter.fromSettings(
+      { provider: "chatgpt", model: "gpt-6.1-sol", apiKey: "", zdr: false, effort: "high", maxRetries: 0 },
+      plan,
+    );
+
+    script(sse(textEvents("first")));
+    script(sse(textEvents("second")));
+
+    await effortClient.start(INPUT).runTools(hooks(), signal());
+    await effortClient.start(INPUT).runTools(hooks(), signal());
+
+    expect(seen).toHaveLength(2);
+
+    const [first, second] = seen;
+
+    expect(first?.body.prompt_cache_key).toBe(first?.headers["session-id"] as string);
+    expect(second?.body.prompt_cache_key).toBe(second?.headers["session-id"] as string);
+    expect(first?.body.prompt_cache_key).not.toBe(second?.body.prompt_cache_key as string);
+    expect(first?.headers["thread-id"]).not.toBe(second?.headers["thread-id"] as string);
+
+    for (const request of seen) expect(request.body.reasoning).toMatchObject({ effort: "high" });
   });
 
   test("a plan limit in the middle of the stream stops the adapter and no later request goes out", async () => {
