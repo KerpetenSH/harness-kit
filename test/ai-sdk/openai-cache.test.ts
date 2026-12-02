@@ -271,6 +271,15 @@ describe("openai prompt cache", () => {
     }
   });
 
+  test("a base URL equal to another endpoint the adapter was made with stays another server", () => {
+    const adapter = new OpenAiAdapter(url());
+    const proxy = { ...settings("gpt-5.5"), baseUrl: url() };
+
+    expect(adapter.formatOnEveryCall(proxy)).toBe(false);
+    expect(adapter.sessionIdentity("id-1", proxy)).toBeUndefined();
+    expect(adapter.cacheMarker({ ...proxy, model: "gpt-6.2-sol" })).toBeUndefined();
+  });
+
   test("a call without settings, the earlier one-argument form, carries nothing", () => {
     expect(new OpenAiAdapter().sessionIdentity("id-1")).toBeUndefined();
   });

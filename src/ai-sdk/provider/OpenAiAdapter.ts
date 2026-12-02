@@ -21,14 +21,16 @@ import type { CacheMarker, Effort, EffortOptions, ModelSettings, SessionIdentity
  * routed to the machine that holds its cache and parallel sessions with the same prefix do not crowd one machine.
  *
  * Another base URL gets neither: an OpenAI-compatible server caches by prompt prefix on its own and may refuse a field
- * it does not know. A base URL that is the adapter's own endpoint counts as no base URL. The endpoint the adapter is
- * made with is taken to be OpenAI's own: a proxy given to the constructor gets what OpenAI gets.
+ * it does not know. A base URL that is OpenAI's own counts as no base URL. Without a base URL the requests go to the
+ * endpoint the adapter is made with, which is taken to be OpenAI's own.
  */
 export class OpenAiAdapter extends ProviderAdapter {
+  private static readonly OPENAI_URL = "https://api.openai.com/v1";
+
   public override readonly provider = "openai";
   public override readonly keyEnv = "OPENAI_API_KEY";
 
-  public constructor(defaultBaseUrl = "https://api.openai.com/v1") {
+  public constructor(defaultBaseUrl = OpenAiAdapter.OPENAI_URL) {
     super(defaultBaseUrl);
   }
 
@@ -71,12 +73,13 @@ export class OpenAiAdapter extends ProviderAdapter {
   }
 
   /**
-   * Whether the requests go to the adapter's own endpoint, the one it was made with: no base URL is set, or the one set
-   * is that endpoint, with or without a trailing slash.
+   * Whether the requests go to the adapter's own endpoint: no base URL is set, or the one set is OpenAI's, with or
+   * without a trailing slash. A base URL set to anything else, also to the endpoint the adapter was made with, is
+   * another server.
    */
   private ownEndpoint(settings: ModelSettings): boolean {
     if (settings.baseUrl === undefined) return true;
 
-    return settings.baseUrl.replace(/\/+$/, "") === this.defaultBaseUrl.replace(/\/+$/, "");
+    return settings.baseUrl.replace(/\/+$/, "") === OpenAiAdapter.OPENAI_URL;
   }
 }
