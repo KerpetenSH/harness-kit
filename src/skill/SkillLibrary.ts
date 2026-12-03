@@ -88,13 +88,14 @@ export class SkillLibrary {
 
     this.sources = [...options.sources];
 
+    const given: Partial<SkillLimits> = options.limits ?? {};
     const defaults = SkillLibrary.LIMITS;
 
     this.limits = {
-      maxListed: options.limits?.maxListed ?? defaults.maxListed,
-      maxListChars: options.limits?.maxListChars ?? defaults.maxListChars,
-      maxFiles: options.limits?.maxFiles ?? defaults.maxFiles,
-      maxSkillBytes: options.limits?.maxSkillBytes ?? defaults.maxSkillBytes,
+      maxListed: given.maxListed === undefined ? defaults.maxListed : given.maxListed,
+      maxListChars: given.maxListChars === undefined ? defaults.maxListChars : given.maxListChars,
+      maxFiles: given.maxFiles === undefined ? defaults.maxFiles : given.maxFiles,
+      maxSkillBytes: given.maxSkillBytes === undefined ? defaults.maxSkillBytes : given.maxSkillBytes,
     };
 
     for (const [name, value] of Object.entries(this.limits)) {

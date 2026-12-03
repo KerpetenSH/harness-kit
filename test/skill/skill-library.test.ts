@@ -384,6 +384,13 @@ describe("SkillLibrary", () => {
       "the skill limit maxListed is a whole number from 0 up, not -1",
     );
 
+    const fromJson = JSON.parse('{"maxSkillBytes":null}') as { maxSkillBytes: number };
+
+    expect(() => new SkillLibrary({ sources: [], limits: fromJson })).toThrow(
+      "the skill limit maxSkillBytes is a whole number from 0 up, not null",
+    );
+
+    expect(new SkillLibrary({ sources: [], limits: { maxFiles: undefined } }).limits.maxFiles).toBe(512);
     expect(new SkillLibrary({ sources: [], limits: { maxListed: 0 } }).limits.maxListed).toBe(0);
 
     const config = { maxListed: 20, label: "small", strict: true };
