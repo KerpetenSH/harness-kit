@@ -87,7 +87,15 @@ export class SkillLibrary {
     }
 
     this.sources = [...options.sources];
-    this.limits = { ...SkillLibrary.LIMITS, ...options.limits };
+
+    const defaults = SkillLibrary.LIMITS;
+
+    this.limits = {
+      maxListed: options.limits?.maxListed ?? defaults.maxListed,
+      maxListChars: options.limits?.maxListChars ?? defaults.maxListChars,
+      maxFiles: options.limits?.maxFiles ?? defaults.maxFiles,
+      maxSkillBytes: options.limits?.maxSkillBytes ?? defaults.maxSkillBytes,
+    };
 
     for (const [name, value] of Object.entries(this.limits)) {
       if (!Number.isSafeInteger(value) || value < 0) {

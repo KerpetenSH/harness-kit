@@ -375,7 +375,7 @@ describe("SkillLibrary", () => {
     expect(await library.readText("org:refunds", "limits.md")).toBe("max 100\n");
   });
 
-  test("refuses a limit that is not a whole number from 0 up", () => {
+  test("refuses a limit that is not a whole number from 0 up, and takes only the limits of an object", () => {
     expect(() => new SkillLibrary({ sources: [], limits: { maxSkillBytes: Number.NaN } })).toThrow(
       "the skill limit maxSkillBytes is a whole number from 0 up, not NaN",
     );
@@ -385,6 +385,10 @@ describe("SkillLibrary", () => {
     );
 
     expect(new SkillLibrary({ sources: [], limits: { maxListed: 0 } }).limits.maxListed).toBe(0);
+
+    const config = { maxListed: 20, label: "small", strict: true };
+
+    expect(new SkillLibrary({ sources: [], limits: config }).limits).toEqual({ ...SkillLibrary.LIMITS, maxListed: 20 });
   });
 
   test("a file path with a drive letter is not a path inside the skill", async () => {
