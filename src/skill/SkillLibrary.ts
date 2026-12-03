@@ -52,6 +52,8 @@ export class SkillLibrary {
 
   private static readonly DIGEST = /^sha256:[0-9a-f]{64}$/;
 
+  private static readonly DRIVE = /^[A-Za-z]:/;
+
   private static readonly MAX_PATH_CHARS = 400;
 
   private static readonly MAX_NAMED_FILES = 40;
@@ -86,6 +88,12 @@ export class SkillLibrary {
 
     this.sources = [...options.sources];
     this.limits = { ...SkillLibrary.LIMITS, ...options.limits };
+
+    for (const [name, value] of Object.entries(this.limits)) {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new Error(`the skill limit ${name} is a whole number from 0 up, not ${value}`);
+      }
+    }
   }
 
   /** The skills that can be read, ordered by id. */
@@ -229,7 +237,7 @@ export class SkillLibrary {
 
       this.expectNotClosed(skill);
 
-      return { ...read, bytes: read.bytes.slice() };
+      return { ...read, bytes: new Uint8Array(read.bytes) };
     } catch (error) {
       if (this.documents.get(key) === document) this.documents.delete(key);
 
@@ -282,7 +290,7 @@ export class SkillLibrary {
     let bytes: Uint8Array;
 
     try {
-      bytes = (await source.read(skill, file)).slice();
+      bytes = new Uint8Array(await source.read(skill, file));
     } catch (error) {
       throw new ToolError(`the file ${file.path} of the skill ${skill.id} cannot be read: ${errorMessage(error)}`);
     }
@@ -399,7 +407,7 @@ export class SkillLibrary {
 
   private filePath(path: unknown): path is string {
     if (typeof path !== "string" || path === "" || path.length > SkillLibrary.MAX_PATH_CHARS) return false;
-    if (path.includes("\\") || this.hasControl(path)) return false;
+    if (path.includes("\\") || this.hasControl(path) || SkillLibrary.DRIVE.test(path)) return false;
 
     return path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
   }

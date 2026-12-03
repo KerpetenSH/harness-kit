@@ -333,7 +333,7 @@ describe("SkillLibrary", () => {
     const library = await opened(new MemorySkillSource("repo").add("rules", "Rules: do this,\nthen that # always"));
 
     expect(library.catalog().text).toBe("repo:rules: Rules: do this, then that # always");
-    expect((await library.read("repo:rules")).file.path).toBe("SKILL.md");
+    expect(await library.readText("repo:rules")).toContain('description: "Rules: do this,\\nthen that # always"\n');
   });
 
   test("keeps bytes and a listing of its own: what a caller or a source changes later does not reach the run", async () => {
@@ -357,6 +357,52 @@ describe("SkillLibrary", () => {
     expect(await failure(library.read("org:refunds", "added.md"))).toEqual(
       new ToolError('the skill org:refunds has no file "added.md"; its files are: SKILL.md, limits.md'),
     );
+  });
+
+  test("keeps bytes of its own also when a source gives a Buffer, whose slice shares memory", async () => {
+    const source = new MemorySkillSource("org").add("refunds", "Refund rules.", { "limits.md": "max 100\n" });
+    const shared = Buffer.from("max 100\n");
+    const library = await opened(source);
+    const original = source.read.bind(source);
+
+    source.read = async (skill, file) => (file.path === "limits.md" ? shared : original(skill, file));
+
+    const first = await library.read("org:refunds", "limits.md");
+
+    first.bytes.fill(0x21);
+    shared.fill(0x3f);
+
+    expect(await library.readText("org:refunds", "limits.md")).toBe("max 100\n");
+  });
+
+  test("refuses a limit that is not a whole number from 0 up", () => {
+    expect(() => new SkillLibrary({ sources: [], limits: { maxSkillBytes: Number.NaN } })).toThrow(
+      "the skill limit maxSkillBytes is a whole number from 0 up, not NaN",
+    );
+
+    expect(() => new SkillLibrary({ sources: [], limits: { maxListed: -1 } })).toThrow(
+      "the skill limit maxListed is a whole number from 0 up, not -1",
+    );
+
+    expect(new SkillLibrary({ sources: [], limits: { maxListed: 0 } }).limits.maxListed).toBe(0);
+  });
+
+  test("a file path with a drive letter is not a path inside the skill", async () => {
+    const source = new MemorySkillSource("repo");
+
+    source.addListed({
+      path: "drive",
+      name: "drive",
+      description: "d",
+      files: [
+        { path: "SKILL.md", size: 1 },
+        { path: "C:/shared/notes.md", size: 1 },
+      ],
+    });
+
+    expect((await opened(source)).skipped).toEqual([
+      { origin: "repo", path: "drive", reason: 'the file path "C:/shared/notes.md" is not one the library takes' },
+    ]);
   });
 
   test("is not open until its sources have listed", async () => {
