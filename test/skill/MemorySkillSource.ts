@@ -3,7 +3,7 @@ import { skillDigest } from "../../src/index.ts";
 
 /**
  * A skill source over files in memory, for tests. `add` puts a skill in with its files and lists them with their real
- * sizes and digests; `serve` changes what a read gives without changing the listing; `reads` counts the reads.
+ * sizes and digests, and writes the name and the description into its `SKILL.md` as quoted YAML; `serve` changes what a read gives without changing the listing; `reads` counts the reads.
  */
 export class MemorySkillSource implements SkillSource {
   public readonly origin: string;
@@ -23,7 +23,12 @@ export class MemorySkillSource implements SkillSource {
 
   public add(path: string, description: string, files: Record<string, string> = {}): this {
     const name = path.split("/").at(-1) ?? path;
-    const all = { "SKILL.md": `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`, ...files };
+
+    const all = {
+      "SKILL.md": `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n---\n\n# ${name}\n`,
+      ...files,
+    };
+
     const listedFiles: SkillFile[] = [];
 
     for (const [file, text] of Object.entries(all)) {

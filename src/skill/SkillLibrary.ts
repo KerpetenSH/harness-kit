@@ -26,7 +26,9 @@ import type {
  * ones the source itself left out. Every other skill gets the id `<origin>:<path>`, so two sources can hold a skill
  * of the same name.
  *
- * `read` gets a file whole from its source on the first request and keeps it for the run. The bytes must have the
+ * `read` gets a file whole from its source on the first request and keeps a copy of its own for the run; every
+ * caller gets a copy too. The listing is copied when the library opens, so a source that changes its list later
+ * changes nothing in the run. The bytes must have the
  * size and, when the listing gave one, the digest of the listing, and a `SKILL.md` must still have the name and the
  * description it was listed with. A file that fails closes its skill for the run. What goes wrong in a read is a
  * `ToolError`, whose message the model can read.
@@ -64,6 +66,7 @@ export class SkillLibrary {
   private readonly closedIds = new Map<string, string>();
   private left: SkippedSkill[] = [];
   private failed: UnlistedSource[] = [];
+  private opening = false;
   private opened = false;
 
   public constructor(options: SkillLibraryOptions) {
@@ -106,11 +109,11 @@ export class SkillLibrary {
     return this.failed;
   }
 
-  /** Lists every source once. No file body is read. A library is opened once. */
+  /** Lists every source once. No file body is read. A library is opened once, and is open when this has ended. */
   public async open(): Promise<void> {
-    if (this.opened) throw new Error("the skill library is already open");
+    if (this.opening) throw new Error("the skill library is already open");
 
-    this.opened = true;
+    this.opening = true;
 
     const listings = await Promise.all(this.sources.map((source) => this.listing(source)));
     const entries: SkillEntry[] = [];
@@ -126,7 +129,7 @@ export class SkillLibrary {
         continue;
       }
 
-      this.left.push(...listing.skipped.map((skipped) => ({ ...skipped, origin: source.origin })));
+      for (const skipped of listing.skipped) this.left.push({ ...skipped, origin: source.origin });
 
       const paths = new Set<string>();
 
@@ -140,7 +143,15 @@ export class SkillLibrary {
         }
 
         paths.add(skill.path);
-        entries.push({ ...skill, origin: source.origin, id: `${source.origin}:${skill.path}` });
+
+        entries.push({
+          path: skill.path,
+          name: skill.name,
+          description: skill.description,
+          files: skill.files.map((file) => ({ ...file })),
+          origin: source.origin,
+          id: `${source.origin}:${skill.path}`,
+        });
       }
     }
 
@@ -153,6 +164,8 @@ export class SkillLibrary {
 
       if (manifest?.digest !== undefined) this.digests.set(entry.id, manifest.digest);
     }
+
+    this.opened = true;
   }
 
   /**
@@ -216,7 +229,7 @@ export class SkillLibrary {
 
       this.expectNotClosed(skill);
 
-      return read;
+      return { ...read, bytes: read.bytes.slice() };
     } catch (error) {
       if (this.documents.get(key) === document) this.documents.delete(key);
 
@@ -269,7 +282,7 @@ export class SkillLibrary {
     let bytes: Uint8Array;
 
     try {
-      bytes = await source.read(skill, file);
+      bytes = (await source.read(skill, file)).slice();
     } catch (error) {
       throw new ToolError(`the file ${file.path} of the skill ${skill.id} cannot be read: ${errorMessage(error)}`);
     }
@@ -334,7 +347,7 @@ export class SkillLibrary {
   }
 
   private expectOpen(): void {
-    if (!this.opened) throw new Error("the skill library is not open yet; call open() first");
+    if (!this.opened) throw new Error("the skill library is not open yet; call open() first and wait for it");
   }
 
   private fileNames(skill: SkillEntry): string {

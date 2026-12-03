@@ -45,8 +45,8 @@ describe("SkillLibrary", () => {
     );
 
     expect(library.entries.map((entry) => entry.id)).toEqual(["org:errors", "repo:errors"]);
-    expect(await library.readText("repo:errors")).toContain("description: The project's rules.");
-    expect(await library.readText("org:errors")).toContain("description: The company's rules.");
+    expect(await library.readText("repo:errors")).toContain(`description: "The project's rules."`);
+    expect(await library.readText("org:errors")).toContain(`description: "The company's rules."`);
   });
 
   test("a source that cannot list is kept as unlisted and the other sources stay", async () => {
@@ -61,7 +61,9 @@ describe("SkillLibrary", () => {
   });
 
   test("what a source left out and what the library cannot use are skipped with a reason", async () => {
-    const source = new MemorySkillSource("repo").add("errors", "How errors are raised.").add("errors", "Again.");
+    const source = new MemorySkillSource("repo").add("errors", "How errors are raised.");
+
+    source.addListed({ path: "errors", name: "errors", description: "Again.", files: [{ path: "SKILL.md", size: 1 }] });
 
     source.skipped.push({ origin: "elsewhere", path: "broken", reason: "the frontmatter has no name" });
     source.addListed({ path: "../outside", name: "outside", description: "d", files: [{ path: "SKILL.md", size: 1 }] });
@@ -96,6 +98,7 @@ describe("SkillLibrary", () => {
     const library = await opened(source);
 
     expect(library.entries.map((entry) => entry.id)).toEqual(["repo:errors"]);
+    expect(await library.readText("repo:errors")).toContain('description: "How errors are raised."');
 
     expect(library.skipped).toEqual([
       { origin: "repo", path: "broken", reason: "the frontmatter has no name" },
@@ -255,7 +258,7 @@ describe("SkillLibrary", () => {
     source.add("refunds", "Refund rules.");
 
     const library = await opened(source);
-    const served = "---\nname: refunds\ndescription: Refund rules!\n---\n\n# refunds\n";
+    const served = '---\nname: "refunds"\ndescription: "Refund rules!"\n---\n\n# refunds\n';
 
     expect(new TextEncoder().encode(served).byteLength).toBe(library.entries[0]?.files[0]?.size ?? -1);
 
@@ -295,7 +298,7 @@ describe("SkillLibrary", () => {
 
     source.read = async () => bytes;
 
-    expect((await library.read("repo:logo", "logo.bin")).bytes).toBe(bytes);
+    expect((await library.read("repo:logo", "logo.bin")).bytes).toEqual(bytes);
 
     expect(await failure(library.readText("repo:logo", "logo.bin"))).toEqual(
       new ToolError("the file logo.bin of the skill repo:logo is not UTF-8 text"),
@@ -326,6 +329,61 @@ describe("SkillLibrary", () => {
     expect(library.uses()[0]).toEqual({ id: "org:refunds", origin: "org", read: true, digest: refunds.digest });
   });
 
+  test("a description with YAML punctuation and a line break is listed and read as it was written", async () => {
+    const library = await opened(new MemorySkillSource("repo").add("rules", "Rules: do this,\nthen that # always"));
+
+    expect(library.catalog().text).toBe("repo:rules: Rules: do this, then that # always");
+    expect((await library.read("repo:rules")).file.path).toBe("SKILL.md");
+  });
+
+  test("keeps bytes and a listing of its own: what a caller or a source changes later does not reach the run", async () => {
+    const source = new MemorySkillSource("org").add("refunds", "Refund rules.", { "limits.md": "max 100\n" });
+    const shared = new TextEncoder().encode("max 100\n");
+    const listed = (await source.list()).skills[0]?.files ?? [];
+    const library = await opened(source);
+    const original = source.read.bind(source);
+
+    source.read = async (skill, file) => (file.path === "limits.md" ? shared : original(skill, file));
+
+    const first = await library.read("org:refunds", "limits.md");
+
+    first.bytes.fill(0x21);
+    shared.fill(0x3f);
+
+    expect(await library.readText("org:refunds", "limits.md")).toBe("max 100\n");
+
+    (listed as { path: string; size: number }[]).push({ path: "added.md", size: 1 });
+
+    expect(await failure(library.read("org:refunds", "added.md"))).toEqual(
+      new ToolError('the skill org:refunds has no file "added.md"; its files are: SKILL.md, limits.md'),
+    );
+  });
+
+  test("is not open until its sources have listed", async () => {
+    const source = new MemorySkillSource("repo").add("errors", "How errors are raised.");
+    const library = new SkillLibrary({ sources: [source] });
+    const opening = library.open();
+
+    expect(() => library.catalog()).toThrow("the skill library is not open yet; call open() first and wait for it");
+    expect(await failure(library.open())).toEqual(new Error("the skill library is already open"));
+
+    await opening;
+
+    expect(library.catalog().listed).toEqual(["repo:errors"]);
+  });
+
+  test("takes a source with very many skipped skills", async () => {
+    const source = new MemorySkillSource("repo").add("errors", "How errors are raised.");
+
+    for (let index = 0; index < 200_000; index += 1)
+      source.skipped.push({ origin: "repo", path: `s${index}`, reason: "r" });
+
+    const library = await opened(source);
+
+    expect(library.skipped.length).toBe(200_000);
+    expect(library.entries.map((entry) => entry.id)).toEqual(["repo:errors"]);
+  });
+
   test("refuses an origin that is not a short lowercase name and two sources of one origin", () => {
     expect(() => new SkillLibrary({ sources: [new MemorySkillSource("Org:1")] })).toThrow(
       'a skill source\'s origin is lowercase letters, digits and hyphens, not "Org:1"',
@@ -339,11 +397,11 @@ describe("SkillLibrary", () => {
   test("is opened once, and nothing can be asked before that", async () => {
     const library = new SkillLibrary({ sources: [] });
 
-    expect(() => library.catalog()).toThrow("the skill library is not open yet; call open() first");
-    expect(() => library.entries).toThrow("the skill library is not open yet; call open() first");
+    expect(() => library.catalog()).toThrow("the skill library is not open yet; call open() first and wait for it");
+    expect(() => library.entries).toThrow("the skill library is not open yet; call open() first and wait for it");
 
     expect(await failure(library.read("repo:errors"))).toEqual(
-      new Error("the skill library is not open yet; call open() first"),
+      new Error("the skill library is not open yet; call open() first and wait for it"),
     );
 
     await library.open();
