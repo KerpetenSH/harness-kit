@@ -151,6 +151,36 @@ describe("assignments", () => {
     ]);
   });
 
+  test("a note under the key of another assignment is refused, with the key of the open one in the error", async () => {
+    const remove = (key: string) => ({ name: "remove_note", input: { key } });
+
+    const { result, notebook, mock } = await assigned(
+      [
+        { toolCalls: [note("second", 9)] },
+        { toolCalls: [note("first", 1)] },
+        { toolCalls: [note("first", 7), remove("first")] },
+        { toolCalls: [note("second", 2)] },
+      ],
+      {
+        assignments: [
+          { text: "one", key: "first" },
+          { text: "two", key: "second" },
+        ],
+      },
+    );
+
+    expect(mock.calls.length).toBe(4);
+    expect(notebook.get("first")).toEqual({ n: 1 });
+    expect(notebook.get("second")).toEqual({ n: 2 });
+    expect(result.assignments.map((given) => given.keys)).toEqual([["first"], ["second"]]);
+
+    expect(promptText(mock.calls[1])).toContain(
+      'the key \\"second\\" belongs to other work, so a note under it cannot be written or removed now; the note of the work you are on has the key \\"first\\"',
+    );
+
+    expect(promptText(mock.calls[3])).toContain('the key \\"first\\" belongs to other work');
+  });
+
   test("the tool call budget holds for each assignment: one that uses it up is cut, and the next starts with a new one", async () => {
     const { result, mock } = await assigned(
       [

@@ -46,7 +46,9 @@ export interface HarnessOptions {
  * is a longer text that several assignments in a row can share: it is sent before the first of them, not again while
  * the next ones name the same text, and it is kept beside the open assignment when the session is compacted. An
  * assignment ends when the model replies without a tool call, when its tool call budget is used up, or, with a
- * `key`, as soon as the notebook holds a note under that key. Every log line the run writes while the assignment is
+ * `key`, as soon as the notebook holds a note under that key. Such a key is that assignment's alone: while another
+ * assignment is open, a call that writes or removes a note under it is refused with an error the model reads, which
+ * names the key of the open assignment. Every log line the run writes while the assignment is
  * open carries the fields of `log`, so a reader of the log can tell which piece of work a tool call belongs to.
  */
 export interface Assignment {

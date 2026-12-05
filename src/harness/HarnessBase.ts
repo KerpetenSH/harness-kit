@@ -243,6 +243,28 @@ export abstract class HarnessBase<
     return assignment?.key !== undefined && notes?.has(assignment.key) === true;
   }
 
+  /**
+   * The refusal of a notebook call that names the key of another assignment: a note under such a key is the answer
+   * to work that has ended or has not begun, so the open assignment can neither write nor remove it.
+   */
+  private takenKey(call: LlmToolCall, assignments: readonly Assignment[], open: number): ToolOutcome | undefined {
+    const { input } = call;
+
+    if (typeof input !== "object" || input === null || !("key" in input) || typeof input.key !== "string") {
+      return undefined;
+    }
+
+    const { key } = input;
+    const own = assignments[open]?.key;
+
+    if (key === own || !assignments.some((assignment) => assignment.key === key)) return undefined;
+
+    return {
+      ok: false,
+      error: `the key ${JSON.stringify(key)} belongs to other work, so a note under it cannot be written or removed now${own === undefined ? "" : `; the note of the work you are on has the key ${JSON.stringify(own)}`}`,
+    };
+  }
+
   private writtenKey<Note>(call: LlmToolCall, notes: Notebook<Note>): string | undefined {
     const { input } = call;
 
@@ -378,7 +400,8 @@ export abstract class HarnessBase<
           if (halted !== undefined) throw halted.error;
 
           if (notes?.offers(call.name) === true) {
-            const written = notes.call(call.name, call.input);
+            const taken = this.takenKey(call, assignments, open);
+            const written: ToolOutcome = taken === undefined ? notes.call(call.name, call.input) : taken;
 
             log.info("notebook call", { harness: this.spec.name, tool: call.name, ok: written.ok });
 
