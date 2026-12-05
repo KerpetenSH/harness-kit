@@ -14,3 +14,25 @@ export function cachesAtBreakpoints(model: string): boolean {
 
   return major > 5 || (major === 5 && minor >= 6);
 }
+
+/**
+ * Asks a provider's API about its models and returns the JSON body of the answer. An answer with another status than
+ * a 2xx one throws, with the status in the message; `what` names the request in it.
+ */
+export async function modelFacts(
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  what: string,
+): Promise<unknown> {
+  const response = await fetch(url, { headers, signal });
+
+  if (!response.ok) throw new Error(`${what} was refused with status ${response.status}`);
+
+  return await response.json();
+}
+
+/** A token count as an API gives it: a positive whole number, and `undefined` for anything else. */
+export function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}

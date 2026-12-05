@@ -64,6 +64,14 @@ run.assignments[1]?.keys.map((key) => notes.get(key));
 
 The first assignment is sent with the context, and each later one when the model ended the one before. When a model step reaches 80% of the context window, the model writes a summary of its work, and the session goes on with the context, the open assignment and that summary. The notebook is not part of the session, so its notes outlive every compaction.
 
+A provider adapter of the `ai-sdk` entry point asks the provider for that size:
+
+```ts
+const contextWindow = await AiSdkAdapter.ADAPTERS.anthropic.contextWindow(settings, AbortSignal.timeout(30_000));
+```
+
+Anthropic's Models API and OpenRouter's model list say it. The OpenAI API has no such number, so its adapter gives `undefined` without a request, as does a model the answer does not hold; a request that fails throws.
+
 The doc comments in the source are the reference.
 
 ## An example

@@ -42,6 +42,16 @@ export abstract class ProviderAdapter {
     return false;
   }
 
+  /**
+   * The size of the model's context window in tokens, as the provider's API says it, for `contextWindow` in the
+   * options of a harness run. `undefined` when the API does not say it: an adapter whose API has no such number does
+   * no request, and one that asks gives `undefined` for a model its answer does not hold. A request that fails throws,
+   * so the caller decides whether a size from its own settings will do.
+   */
+  public contextWindow(_settings: ModelSettings, _signal: AbortSignal): Promise<number | undefined> {
+    return Promise.resolve(undefined);
+  }
+
   public abstract effortOptions(effort: Effort): EffortOptions;
 
   protected abstract create(settings: ModelSettings, baseURL: string): Exclude<LanguageModel, string>;

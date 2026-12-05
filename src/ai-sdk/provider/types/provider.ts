@@ -32,3 +32,17 @@ export interface ModelSettings {
 }
 
 export type KeyedProviderAdapter = ProviderAdapter & { readonly keyEnv: string };
+
+/** What the Anthropic Models API says about one model; `max_input_tokens` is the size of its context window. */
+export interface AnthropicModelBody {
+  readonly max_input_tokens?: unknown;
+}
+
+export interface OpenRouterModelListBody {
+  readonly data?: unknown;
+}
+
+export interface OpenRouterModelEntry {
+  readonly id?: unknown;
+  readonly context_length?: unknown;
+}
