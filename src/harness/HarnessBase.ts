@@ -10,6 +10,7 @@ import type { RunFailure } from "../run/types/run.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
 import { Toolbox } from "../tool/Toolbox.ts";
 import type { BoundTool, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
+import { AssignmentLog } from "./AssignmentLog.ts";
 import { harnessSpec } from "./Harness.decorator.ts";
 import type { Notebook } from "./Notebook.ts";
 import type {
@@ -295,7 +296,7 @@ export abstract class HarnessBase<
     options: Options,
     notes: Notebook<Note> | undefined,
   ): Promise<HarnessRun<Output>> {
-    const { llm, log, limits, now } = options;
+    const { llm, limits, now } = options;
     const run = options.run ?? RunScope.find();
 
     if (run === undefined) {
@@ -306,6 +307,7 @@ export abstract class HarnessBase<
     run.throwFailure();
 
     const assignments = options.assignments ?? [];
+    const log = new AssignmentLog(options.log, assignments[0]?.log);
     const window = this.contextWindow(options);
 
     if (notes === undefined && assignments.length > 0) {
@@ -606,6 +608,7 @@ export abstract class HarnessBase<
 
         if (over) {
           open++;
+          log.open = assignments[open]?.log;
           cut = undefined;
           lastStep = false;
           budget.renew();
@@ -630,6 +633,8 @@ export abstract class HarnessBase<
     }));
 
     if (reason !== undefined) log.warn("agent stopped early", { reason, steps, tool_calls: budget.toolCalls });
+
+    log.open = undefined;
 
     if (notes !== undefined) {
       log.info("notebook read", { harness: this.spec.name, notes: notes.size, partial: reason });

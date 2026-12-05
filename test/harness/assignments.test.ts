@@ -172,6 +172,52 @@ describe("assignments", () => {
     ]);
   });
 
+  test("every log line written while an assignment is open carries the log fields of that assignment", async () => {
+    const { lines } = await assigned(
+      [
+        { toolCalls: [read("a.ts")] },
+        { text: "done" },
+        { toolCalls: [read("b.ts")] },
+        { text: "done" },
+        { text: "done" },
+      ],
+      {
+        assignments: [
+          { text: "part 1", log: { part: "1/3" } },
+          { text: "part 2" },
+          { text: "part 3", log: { part: "3/3" } },
+        ],
+      },
+    );
+
+    expect(lines.filter((line) => line.message === "tool call").map((line) => line.fields.part)).toEqual([
+      "1/3",
+      undefined,
+    ]);
+
+    expect(lines.filter((line) => line.message === "model step").map((line) => line.fields.part)).toEqual([
+      "1/3",
+      "1/3",
+      undefined,
+      undefined,
+      "3/3",
+    ]);
+
+    expect(lines.find((line) => line.message === "notebook read")?.fields.part).toBeUndefined();
+  });
+
+  test("a run that stops early says so with the log fields of the assignment it stopped in", async () => {
+    const { lines } = await assigned([{ text: "done" }, { error: new Error("the model is down") }], {
+      assignments: [
+        { text: "part 1", log: { part: "1/2" } },
+        { text: "part 2", log: { part: "2/2" } },
+      ],
+    });
+
+    expect(lines.find((line) => line.message === "agent stopped early")?.fields.part).toBe("2/2");
+    expect(lines.find((line) => line.message === "notebook read")?.fields.part).toBeUndefined();
+  });
+
   test("a model step that fails ends the run: the open assignment carries the reason and the later ones are not given", async () => {
     const { result, mock } = await assigned(
       [{ toolCalls: [note("a", 1)] }, { text: "done" }, { error: new Error("the model is down") }],
