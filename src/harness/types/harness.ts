@@ -28,6 +28,38 @@ export interface HarnessOptions {
   readonly limits: BudgetLimits;
   readonly now: () => number;
   readonly log: HarnessLogger;
+  /**
+   * The work of the run, one message after the other. The first is sent with the context, and each later one when the
+   * one before it has ended. Only a run with a notebook takes them (`runWithNotes`).
+   */
+  readonly assignments?: readonly Assignment[];
+  /**
+   * The size of the model's context window in tokens. With it the harness compacts the session when a model step
+   * reaches `HarnessBase.COMPACT_AT` of it: the model writes a summary of its work so far, and the session goes on
+   * with the context, the open assignment and that summary. Left out, the session is never compacted.
+   */
+  readonly contextWindow?: number;
+}
+
+/**
+ * One piece of work the harness gives the model in a run with a notebook. `text` is the user message. `background`
+ * is a longer text that several assignments in a row can share: it is sent before the first of them, not again while
+ * the next ones name the same text, and it is kept beside the open assignment when the session is compacted. An
+ * assignment ends when the model replies without a tool call, when its tool call budget is used up, or, with a
+ * `key`, as soon as the notebook holds a note under that key.
+ */
+export interface Assignment {
+  readonly text: string;
+  readonly background?: string;
+  readonly key?: string;
+}
+
+/** What became of one assignment the model was given. */
+export interface AssignmentRun {
+  /** Why the work on the assignment was cut short; `undefined` when the model ended it itself. */
+  readonly partialReason: PartialReason | undefined;
+  /** The keys of the notes the notebook holds that were last written while this assignment was open. */
+  readonly keys: readonly string[];
 }
 
 /**
@@ -50,6 +82,10 @@ export interface HarnessRun<T> {
   readonly steps: number;
   readonly usage: readonly CallUsage[];
   readonly totals: UsageTotals;
+  /** One entry for each assignment the model was given, in their order; empty for a run without assignments. */
+  readonly assignments: readonly AssignmentRun[];
+  /** How many times the session was compacted. */
+  readonly compactions: number;
 }
 
 /**

@@ -4,6 +4,7 @@ export class Budget {
   public readonly limits: BudgetLimits;
   private readonly now: () => number;
   private usedToolCalls = 0;
+  private renewedAt = 0;
 
   public constructor(limits: BudgetLimits, now: () => number) {
     for (const [name, value] of Object.entries(limits)) {
@@ -37,11 +38,16 @@ export class Budget {
     return undefined;
   }
 
+  /** Gives the tool call budget anew: `maxToolCalls` holds for the calls from now on, and `toolCalls` goes on counting. */
+  public renew(): void {
+    this.renewedAt = this.usedToolCalls;
+  }
+
   public takeToolCall(): PartialReason | undefined {
     const { maxToolCalls } = this.limits;
 
     if (this.stepMs() <= 0) return "time_budget";
-    if (maxToolCalls !== undefined && this.usedToolCalls >= maxToolCalls) return "tool_call_budget";
+    if (maxToolCalls !== undefined && this.usedToolCalls - this.renewedAt >= maxToolCalls) return "tool_call_budget";
 
     this.usedToolCalls++;
 

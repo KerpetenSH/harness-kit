@@ -25,6 +25,7 @@ import type {
   LlmToolCall,
   LlmToolResult,
   SessionInput,
+  SummaryOutcome,
   ToolPhaseHooks,
   ToolPhaseOutcome,
 } from "../../llm/types/llm.ts";
@@ -43,6 +44,8 @@ export class AiSdkSession implements LlmSession {
   private static readonly CUT_OFF_TOOL_CALL = "not run: the answer was cut off";
 
   private static readonly NO_ANSWER = "the model ended without an answer";
+
+  private static readonly NO_SUMMARY = "the model wrote no summary";
 
   private static readonly UNKNOWN_USAGE: CallUsage = {
     inputTokens: undefined,
@@ -273,6 +276,54 @@ export class AiSdkSession implements LlmSession {
     const order = step.toolCalls.map((call) => call.toolCallId);
 
     this.messages = AiSdkSession.withAnswers(this.messages, cutOff, order);
+  }
+
+  public send(message: string): void {
+    this.messages.push({ role: "user", content: message });
+  }
+
+  public restart(messages: readonly string[]): void {
+    const context = this.messages[0];
+
+    if (context === undefined) throw new Error("the session has no context message, so it cannot be restarted");
+
+    this.closing = undefined;
+    this.messages = [context, ...messages.map((content): ModelMessage => ({ role: "user", content }))];
+  }
+
+  public async summarize(request: string, signal: AbortSignal): Promise<SummaryOutcome> {
+    let callUsage: LanguageModelUsage | undefined;
+
+    try {
+      const result = await generateText({
+        ...this.common(),
+        system: this.system,
+        tools: AiSdkSession.toolSet(this.input),
+        messages: AiSdkSession.withMarkedLast(
+          [...this.messages, { role: "user", content: request }],
+          this.options.cache,
+        ),
+        toolChoice: "none",
+        abortSignal: signal,
+        onLanguageModelCallEnd: (event) => {
+          callUsage = event.usage;
+        },
+      });
+
+      const usage = AiSdkSession.usageOf(result.usage);
+      const summary = result.text.trim();
+
+      return summary === ""
+        ? { ok: false, kind: "model_error", error: AiSdkSession.NO_SUMMARY, usage }
+        : { ok: true, summary, usage };
+    } catch (error) {
+      return {
+        ok: false,
+        kind: signal.aborted ? "aborted" : "model_error",
+        error: AiSdkSession.message(error),
+        usage: callUsage === undefined ? AiSdkSession.UNKNOWN_USAGE : AiSdkSession.usageOf(callUsage),
+      };
+    }
   }
 
   public async closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined> {

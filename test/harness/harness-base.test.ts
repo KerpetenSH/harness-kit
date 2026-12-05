@@ -690,6 +690,8 @@ describe("notebook", () => {
       steps: 4,
       usage: expect.any(Array),
       totals: expect.objectContaining({ calls: 4 }),
+      assignments: [],
+      compactions: 0,
     });
 
     expect(notebook.keys()).toEqual(["first"]);

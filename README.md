@@ -48,6 +48,22 @@ A workflow opens a run. The run has a permission grant, the workflow's input as 
 
 To run one harness over many jobs, a flow step builds a `HarnessPool` with `new`: at most `parallel` jobs at a time, one shared deadline, a result for every job in the order of the jobs, and the usage of all of them summed. A job that fails or starts too late gets an error result of its own and the others go on; a run component that cannot be built stops the pool.
 
+To have one session do a long piece of work instead, a run with a notebook takes `assignments` and a `contextWindow` in its options:
+
+```ts
+const notes = new Notebook({ entry: findingSchema, holds: "one finding" });
+
+const run = await harness.runWithNotes(
+  request,
+  { ...options, assignments: [{ text: partOne }, { text: partTwo }], contextWindow: 200_000 },
+  notes,
+);
+
+run.assignments[1]?.keys.map((key) => notes.get(key));
+```
+
+The first assignment is sent with the context, and each later one when the model ended the one before. When a model step reaches 80% of the context window, the model writes a summary of its work, and the session goes on with the context, the open assignment and that summary. The notebook is not part of the session, so its notes outlive every compaction.
+
 The doc comments in the source are the reference.
 
 ## An example

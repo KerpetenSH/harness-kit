@@ -62,6 +62,16 @@ export type ClosingAnswer<T> =
   | { readonly ok: true; readonly value: T; readonly usage: CallUsage }
   | { readonly ok: false; readonly error: string; readonly usage: CallUsage };
 
+/** The text the model wrote when `summarize` asked it, or why the call gave none. */
+export type SummaryOutcome =
+  | { readonly ok: true; readonly summary: string; readonly usage: CallUsage }
+  | {
+      readonly ok: false;
+      readonly kind: Exclude<LlmFailureKind, "invalid_output">;
+      readonly error: string;
+      readonly usage: CallUsage;
+    };
+
 export interface SessionInput {
   readonly instructions: string;
   readonly context: string;
@@ -89,6 +99,23 @@ export interface LlmSession {
    * before the first model call.
    */
   closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined>;
+  /**
+   * Adds a user message to the end of the session. The next `runTools` sends it. `send`, `summarize` and `restart`
+   * are what a run with assignments or a context window needs: `HarnessBase` gives the model its next assignment with
+   * `send` and compacts the session with `summarize` and `restart`. A session may leave the three out; `HarnessBase`
+   * then refuses such a run before the first model call, so a session that wraps another forwards them.
+   */
+  send?(message: string): void;
+  /**
+   * Asks the model for a text that answers `request`, with everything the session holds and without a tool call. The
+   * session itself stays as it was: neither the request nor the answer is added to it.
+   */
+  summarize?(request: string, signal: AbortSignal): Promise<SummaryOutcome>;
+  /**
+   * Drops every message after the context and puts `messages` in their place, each as a user message. The
+   * instructions, the context and the tools stay.
+   */
+  restart?(messages: readonly string[]): void;
 }
 
 export interface LlmAdapter {
