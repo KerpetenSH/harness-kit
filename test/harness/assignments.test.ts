@@ -86,9 +86,9 @@ describe("assignments", () => {
     });
 
     expect(result.assignments).toEqual([
-      { partialReason: undefined, keys: ["a"] },
-      { partialReason: undefined, keys: ["b", "c"] },
-      { partialReason: undefined, keys: [] },
+      { partialReason: undefined, keys: ["a"], toolCalls: 0, steps: 2 },
+      { partialReason: undefined, keys: ["b", "c"], toolCalls: 1, steps: 3 },
+      { partialReason: undefined, keys: [], toolCalls: 0, steps: 1 },
     ]);
   });
 
@@ -105,7 +105,7 @@ describe("assignments", () => {
 
     expect(result.value).toEqual([{ n: 2 }]);
 
-    expect(result.assignments).toEqual([
+    expect(result.assignments).toMatchObject([
       { partialReason: undefined, keys: [] },
       { partialReason: undefined, keys: ["a"] },
     ]);
@@ -145,7 +145,7 @@ describe("assignments", () => {
     expect(userTexts(mock.calls[2])).toEqual(["diff", "finding 1", "finding 2"]);
     expect(result).toMatchObject({ value: [{ n: 1 }, { n: 2 }], partialReason: undefined, steps: 3 });
 
-    expect(result.assignments).toEqual([
+    expect(result.assignments).toMatchObject([
       { partialReason: undefined, keys: ["f1"] },
       { partialReason: undefined, keys: ["f2"] },
     ]);
@@ -167,8 +167,8 @@ describe("assignments", () => {
     expect(result).toMatchObject({ value: [{ n: 1 }, { n: 2 }], partialReason: "tool_call_budget", toolCalls: 2 });
 
     expect(result.assignments).toEqual([
-      { partialReason: "tool_call_budget", keys: ["a"] },
-      { partialReason: undefined, keys: ["b"] },
+      { partialReason: "tool_call_budget", keys: ["a"], toolCalls: 1, steps: 2 },
+      { partialReason: undefined, keys: ["b"], toolCalls: 1, steps: 2 },
     ]);
   });
 
@@ -181,7 +181,7 @@ describe("assignments", () => {
     expect(mock.calls.length).toBe(3);
     expect(result).toMatchObject({ value: [{ n: 1 }], partialReason: "model_error" });
 
-    expect(result.assignments).toEqual([
+    expect(result.assignments).toMatchObject([
       { partialReason: undefined, keys: ["a"] },
       { partialReason: "model_error", keys: [] },
     ]);
@@ -194,7 +194,7 @@ describe("assignments", () => {
     });
 
     expect(mock.calls.length).toBe(1);
-    expect(result.assignments).toEqual([{ partialReason: undefined, keys: ["a"] }]);
+    expect(result.assignments).toMatchObject([{ partialReason: undefined, keys: ["a"] }]);
   });
 
   test("a run without a notebook refuses assignments before any model call", async () => {
@@ -251,7 +251,7 @@ describe("compaction", () => {
     expect(mock.calls[3]?.prompt.filter((message) => message.role !== "user" && message.role !== "system")).toEqual([]);
 
     expect(result).toMatchObject({ value: [{ n: 1 }, { n: 2 }], partialReason: undefined, steps: 4, compactions: 1 });
-    expect(result.assignments).toEqual([{ partialReason: undefined, keys: ["a", "b"] }]);
+    expect(result.assignments).toMatchObject([{ partialReason: undefined, keys: ["a", "b"] }]);
     expect(result.totals).toMatchObject({ calls: 5, inputTokens: 2800, outputTokens: 75 });
 
     expect(lines.filter((line) => line.message === "session compacted").map((line) => line.fields)).toEqual([
@@ -285,7 +285,7 @@ describe("compaction", () => {
 
     expect(result).toMatchObject({ partialReason: undefined, compactions: 1 });
 
-    expect(result.assignments).toEqual([
+    expect(result.assignments).toMatchObject([
       { partialReason: undefined, keys: ["a"] },
       { partialReason: undefined, keys: [] },
     ]);

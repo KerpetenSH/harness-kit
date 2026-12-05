@@ -60,6 +60,10 @@ export interface AssignmentRun {
   readonly partialReason: PartialReason | undefined;
   /** The keys of the notes the notebook holds that were last written while this assignment was open. */
   readonly keys: readonly string[];
+  /** The tool calls that were counted while this assignment was open; the calls of the notebook's tools are not. */
+  readonly toolCalls: number;
+  /** The model steps that were taken while this assignment was open. */
+  readonly steps: number;
 }
 
 /**

@@ -74,7 +74,8 @@ import type {
  * that uses it up is cut as a run without assignments is, with one more step for the notebook, the next assignment
  * starts with the whole budget, and the run's `partialReason` is `tool_call_budget`. A time budget that runs out or a
  * model step that fails ends the run, and the assignments after the open one are never given. The run's `assignments`
- * say for each assignment that was given how it ended and which notes were last written while it was open.
+ * say for each assignment that was given how it ended, how many tool calls and model steps it took, and which notes
+ * were last written while it was open.
  *
  * With a `contextWindow` in its options a run compacts its session. After a model step whose input and output tokens
  * together reach `COMPACT_AT` of the window, the harness asks the model for a summary of its work, in a call without
@@ -348,7 +349,8 @@ export abstract class HarnessBase<
     let compactions = 0;
     let uncounted = false;
     let stepStart = now();
-    const ended: (PartialReason | undefined)[] = [];
+    const ended: Omit<AssignmentRun, "keys">[] = [];
+    let opened = { toolCalls: 0, steps: 0 };
     const writtenIn = new Map<string, number>();
     const halt = (): RunFailure | undefined => run.failure ?? thrown;
 
@@ -557,7 +559,13 @@ export abstract class HarnessBase<
         if (over) {
           partial ??= cut;
 
-          if (assignment !== undefined) ended.push(cut);
+          if (assignment !== undefined) {
+            ended.push({
+              partialReason: cut,
+              toolCalls: budget.toolCalls - opened.toolCalls,
+              steps: steps - opened.steps,
+            });
+          }
 
           if (next === undefined) break;
         }
@@ -601,16 +609,23 @@ export abstract class HarnessBase<
           cut = undefined;
           lastStep = false;
           budget.renew();
+          opened = { toolCalls: budget.toolCalls, steps };
         }
       }
     }
 
-    if (assignments[open] !== undefined && ended.length === open) ended.push(reason ?? cut);
+    if (assignments[open] !== undefined && ended.length === open) {
+      ended.push({
+        partialReason: reason ?? cut,
+        toolCalls: budget.toolCalls - opened.toolCalls,
+        steps: steps - opened.steps,
+      });
+    }
 
     reason ??= partial ?? cut;
 
-    const outcomes: AssignmentRun[] = ended.map((partialReason, index) => ({
-      partialReason,
+    const outcomes: AssignmentRun[] = ended.map((end, index) => ({
+      ...end,
       keys: [...writtenIn].filter(([key, at]) => at === index && notes?.has(key) === true).map(([key]) => key),
     }));
 
