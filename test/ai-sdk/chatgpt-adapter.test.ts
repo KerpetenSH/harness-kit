@@ -720,4 +720,94 @@ describe("ChatGptAdapter", () => {
     expect(tools.ok ? "" : tools.error).toContain("context_length_exceeded");
     expect(tools.ok ? "" : tools.error).toContain("Your input exceeds the context window");
   });
+
+  test("a mid-stream server_is_overloaded error event retries and recovers when maxRetries allows it", async () => {
+    const plan = adapter();
+
+    script(
+      sse([
+        ...textEvents("partial", null),
+        {
+          type: "error",
+          error: {
+            type: "service_unavailable_error",
+            code: "server_is_overloaded",
+            message: "Our servers are currently overloaded. Please try again later.",
+          },
+        },
+      ]),
+    );
+
+    script(sse(textEvents("recovered")));
+
+    const session = client(plan, 1).start(INPUT);
+    const tools = await session.runTools(hooks(), signal());
+
+    expect(tools).toEqual({ ok: true, steps: 1 });
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.body.prompt_cache_key).toBe(seen[1]?.body.prompt_cache_key as string);
+    expect(seen[0]?.headers["session-id"]).toBe(seen[1]?.headers["session-id"] as string);
+    expect(plan.failure).toBeUndefined();
+  });
+
+  test("a mid-stream response.failed with server_is_overloaded also retries and recovers", async () => {
+    const plan = adapter();
+
+    script(sse([...textEvents("partial", null), failed("server_is_overloaded")]));
+    script(sse(textEvents("recovered")));
+
+    const tools = await client(plan, 1).start(INPUT).runTools(hooks(), signal());
+
+    expect(tools).toEqual({ ok: true, steps: 1 });
+    expect(seen).toHaveLength(2);
+    expect(plan.failure).toBeUndefined();
+  });
+
+  test("non-retryable mid-stream errors (invalid_prompt, context_length_exceeded, plan limits) never retry", async () => {
+    const plan = adapter();
+
+    script(
+      sse([
+        ...textEvents("partial", null),
+        {
+          type: "error",
+          error: { type: "invalid_request_error", code: "invalid_prompt", message: "Invalid prompt" },
+        },
+      ]),
+    );
+
+    const invalid = await client(plan, 2).start(INPUT).runTools(hooks(), signal());
+
+    expect(invalid).toMatchObject({ ok: false, kind: "model_error" });
+    expect(invalid.ok ? "" : invalid.error).toContain("invalid_prompt");
+    expect(seen).toHaveLength(1);
+    expect(plan.failure).toBeUndefined();
+
+    seen.length = 0;
+
+    script(
+      sse([
+        ...textEvents("partial", null),
+        {
+          type: "error",
+          error: { code: "context_length_exceeded", message: "Your input exceeds the context window" },
+        },
+      ]),
+    );
+
+    const overflow = await client(plan, 2).start(INPUT).runTools(hooks(), signal());
+
+    expect(overflow).toMatchObject({ ok: false, kind: "context_overflow" });
+    expect(seen).toHaveLength(1);
+    expect(plan.failure).toBeUndefined();
+
+    seen.length = 0;
+    script(sse([...textEvents("partial", null), failed(LIMIT)]));
+
+    const refused = await client(plan, 2).start(INPUT).runTools(hooks(), signal());
+
+    expect(refused).toMatchObject({ ok: false, kind: "model_error" });
+    expect(seen).toHaveLength(1);
+    expect(plan.failure).toBeInstanceOf(ChatGptError);
+  });
 });

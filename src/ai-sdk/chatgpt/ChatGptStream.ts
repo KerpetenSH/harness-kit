@@ -1,3 +1,4 @@
+import { APICallError } from "ai";
 import { ChatGptError } from "./ChatGptError.ts";
 import type {
   EndPart,
@@ -19,6 +20,15 @@ export class ChatGptStream {
   private static readonly COMPLETED = "response.completed";
 
   private static readonly INCOMPLETE = "response.incomplete";
+
+  private static readonly RETRYABLE_CODES: ReadonlySet<string> = new Set([
+    "server_is_overloaded",
+    "server_error",
+    "service_unavailable",
+    "rate_limit_exceeded",
+    "too_many_requests",
+    "internal_error",
+  ]);
 
   private readonly content: GeneratedContent[] = [];
   private readonly open = new Map<string, TextSlot>();
@@ -47,14 +57,21 @@ export class ChatGptStream {
     return typeof reason === "string" ? reason.replace(/[^A-Za-z0-9_.-]/gu, "?").slice(0, 64) : "no reason given";
   }
 
+  private static errorCode(
+    record: Record<string, unknown>,
+    nested: Record<string, unknown> | undefined,
+  ): string | undefined {
+    if (typeof nested?.code === "string") return nested.code;
+
+    return typeof record.code === "string" ? record.code : undefined;
+  }
+
   private static errorDetail(value: unknown): string | undefined {
     if (typeof value !== "object" || value === null) return undefined;
 
     const record = value as Record<string, unknown>;
     const nested = ChatGptStream.nestedError(record);
-
-    const code =
-      typeof nested?.code === "string" ? nested.code : typeof record.code === "string" ? record.code : undefined;
+    const code = ChatGptStream.errorCode(record, nested);
 
     const message =
       typeof nested?.message === "string"
@@ -81,17 +98,56 @@ export class ChatGptStream {
     return undefined;
   }
 
+  private static retryableStatus(error: unknown): number | undefined {
+    if (typeof error !== "object" || error === null) return undefined;
+
+    const record = error as Record<string, unknown>;
+    const nested = ChatGptStream.nestedError(record);
+    const code = ChatGptStream.errorCode(record, nested);
+
+    if (code === "insufficient_quota" || record.isRetryable === false) return undefined;
+
+    const status = typeof record.statusCode === "number" ? record.statusCode : undefined;
+
+    if (record.isRetryable === true) return status ?? 503;
+
+    if (
+      status !== undefined &&
+      (status === 408 || status === 409 || status === 429 || (status >= 500 && status <= 599))
+    ) {
+      return status;
+    }
+
+    if (code !== undefined && ChatGptStream.RETRYABLE_CODES.has(code)) {
+      return code === "rate_limit_exceeded" || code === "too_many_requests" ? 429 : 503;
+    }
+
+    return undefined;
+  }
+
   private static asError(error: unknown): Error {
     if (error instanceof Error) return error;
 
     const detail = ChatGptStream.errorDetail(error);
     const kind = ChatGptStream.rawType(error) ?? "unknown event";
 
-    return new Error(
+    const message =
       detail === undefined
         ? `the ChatGPT response stream failed (${kind})`
-        : `the ChatGPT response stream failed (${kind}): ${detail}`,
-    );
+        : `the ChatGPT response stream failed (${kind}): ${detail}`;
+
+    const statusCode = ChatGptStream.retryableStatus(error);
+
+    if (statusCode === undefined) return new Error(message);
+
+    return new APICallError({
+      message,
+      url: "",
+      requestBodyValues: undefined,
+      statusCode,
+      isRetryable: true,
+      data: error,
+    });
   }
 
   private async read(result: StreamResult): Promise<GenerateResult> {
