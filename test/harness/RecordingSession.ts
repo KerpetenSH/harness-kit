@@ -4,6 +4,8 @@ import type {
   ClosingAnswer,
   FinalizeOutcome,
   LlmSession,
+  SessionMessage,
+  SummaryOptions,
   SummaryOutcome,
   ToolPhaseHooks,
   ToolPhaseOutcome,
@@ -32,18 +34,22 @@ export class RecordingSession implements LlmSession {
     );
   }
 
-  public send(message: string): void {
-    this.inner.send?.(message);
+  public send(message: string, stable?: boolean): void {
+    this.inner.send?.(message, stable);
   }
 
-  public restart(messages: readonly string[]): void {
+  public restart(messages: readonly SessionMessage[]): void {
     this.inner.restart?.(messages);
   }
 
-  public async summarize(request: string, signal: AbortSignal): Promise<SummaryOutcome> {
+  public recent(maxChars: number): string {
+    return this.inner.recent?.(maxChars) ?? "";
+  }
+
+  public async summarize(request: string, signal: AbortSignal, options?: SummaryOptions): Promise<SummaryOutcome> {
     if (this.inner.summarize === undefined) throw new Error("the wrapped session has no summarize");
 
-    const outcome = await this.inner.summarize(request, signal);
+    const outcome = await this.inner.summarize(request, signal, options);
 
     this.usage.push(outcome.usage);
 

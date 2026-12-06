@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { BudgetLimits, PartialReason, UsageTotals } from "../../budget/types/budget.ts";
-import type { CallUsage, FinalizeOutcome, LlmAdapter } from "../../llm/types/llm.ts";
+import type { CallUsage, FinalizeOutcome, LlmAdapter, SessionFailureKind } from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
 import type { ToolClass } from "../../tool/types/tool.ts";
 
@@ -34,11 +34,31 @@ export interface HarnessOptions {
    */
   readonly assignments?: readonly Assignment[];
   /**
-   * The size of the model's context window in tokens. With it the harness compacts the session when a model step
-   * reaches `HarnessBase.COMPACT_AT` of it: the model writes a summary of its work so far, and the session goes on
-   * with the context, the open assignment and that summary. Left out, the session is never compacted.
+   * The size of the model's context window in tokens. With it the harness compacts the session before a request that
+   * would not leave the reserve of the window free (`ContextGauge`): the model writes a summary of its work so far,
+   * and the session goes on with its stable start, a checkpoint that holds the summary, and the open assignment. Left
+   * out, the session is compacted only after the provider refused a request as too long.
    */
   readonly contextWindow?: number;
+  /**
+   * What the model is asked to keep when the session is compacted. Left out, the kit's own headings are used
+   * (`SessionCompactor.DEFAULT`).
+   */
+  readonly compaction?: Compaction;
+}
+
+/**
+ * What a harness wants kept when its session is compacted. `instructions` tell the model what to write, as the
+ * headings of the summary with a line under each that says what belongs there. `headings` are those heading lines:
+ * a summary that holds none of them is asked for once more, and then counts as failed. `facts` is text the harness
+ * writes itself each time the session is compacted, such as the files a run has read: it goes into the checkpoint
+ * before the model's summary, so the model need not repeat it. Left out, a run with a notebook puts the list of its
+ * notes there.
+ */
+export interface Compaction {
+  readonly instructions: string;
+  readonly headings: readonly string[];
+  readonly facts?: () => string | undefined;
 }
 
 /**
@@ -50,12 +70,19 @@ export interface HarnessOptions {
  * assignment is open, a call that writes or removes a note under it is refused with an error the model reads, which
  * names the key of the open assignment. Every log line the run writes while the assignment is
  * open carries the fields of `log`, so a reader of the log can tell which piece of work a tool call belongs to.
+ *
+ * A `background` is stable: the session keeps a prompt cache mark at its end. A `fresh` assignment starts from the
+ * start of the session: before it is sent, every message after the context is dropped without a summary, so the
+ * model sees the context, the background and the assignment, and nothing of the work before. The notebook stays.
+ * Use it for pieces of work that must not lean on each other, such as findings that each get their own verdict:
+ * every one reads the context and a shared background from the prompt cache.
  */
 export interface Assignment {
   readonly text: string;
   readonly background?: string;
   readonly key?: string;
   readonly log?: HarnessLogFields;
+  readonly fresh?: boolean;
 }
 
 /** What became of one assignment the model was given. */
@@ -106,3 +133,22 @@ export interface FinalAnswer<T> {
   readonly source: AnswerSource;
   readonly outcome: FinalizeOutcome<T>;
 }
+
+/**
+ * What a compaction made. `checkpoint` is the message that takes the place of the part of the session that is taken
+ * out, and `shrink` the share the summary request was shortened to, when the provider refused it whole. `usage` holds
+ * every summary call, a refused one included.
+ */
+export type CheckpointOutcome =
+  | {
+      readonly ok: true;
+      readonly checkpoint: string;
+      readonly shrink: number | undefined;
+      readonly usage: readonly CallUsage[];
+    }
+  | {
+      readonly ok: false;
+      readonly kind: SessionFailureKind;
+      readonly error: string;
+      readonly usage: readonly CallUsage[];
+    };

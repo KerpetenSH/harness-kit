@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { type Assignment, HarnessBase, type LlmAdapter, Notebook } from "../../src/index.ts";
+import {
+  type Assignment,
+  type Compaction,
+  ContextGauge,
+  type LlmAdapter,
+  Notebook,
+  SessionCompactor,
+} from "../../src/index.ts";
 import { capturingLogger, limits, mockClient, noRun, promptText } from "../harness-kit-utils.ts";
 import { addInput } from "../schemas/fake-schema.ts";
 import type { LanguageModelV4CallOptions } from "../types/mock.ts";
@@ -26,6 +33,7 @@ async function assigned(
   options: {
     readonly assignments?: readonly Assignment[];
     readonly contextWindow?: number;
+    readonly compaction?: Compaction;
     readonly limits?: Parameters<typeof limits>[0];
     readonly wrap?: (llm: LlmAdapter) => LlmAdapter;
     readonly capacity?: number;
@@ -50,6 +58,7 @@ async function assigned(
       log: captured.log,
       ...(options.assignments === undefined ? {} : { assignments: options.assignments }),
       ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+      ...(options.compaction === undefined ? {} : { compaction: options.compaction }),
     },
     notebook,
   );
@@ -293,54 +302,115 @@ describe("assignments", () => {
   });
 });
 
+const SUMMARY = "## Done\nRead a.ts and big.ts.\n\n## Open\nThe caller of f.";
+
+const TOO_LONG = () => new Error("prompt is too long: 1200 tokens > 1000 maximum");
+
+function nonUser(call: LanguageModelV4CallOptions | undefined): unknown[] {
+  return (call?.prompt ?? []).filter((message) => message.role !== "user" && message.role !== "system");
+}
+
 describe("compaction", () => {
-  test("a step that reaches 80% of the context window is followed by a summary, and the session goes on with the context, the open assignment and the summary", async () => {
+  test("a step that would not leave the reserve free is followed by a summary, and the session goes on with the context, the open assignment and a checkpoint", async () => {
     const { result, mock, lines } = await assigned(
       [
         [{ toolCalls: [read("a.ts")] }, { input: 500, output: 10 }],
-        [{ toolCalls: [read("big.ts"), note("a", 1)] }, { input: 780, output: 20 }],
-        [{ text: "  Read a.ts and big.ts. Open: the caller of f.  " }, { input: 900, output: 30 }],
+        [{ toolCalls: [read("big.ts"), note("a", 1)] }, { input: 840, output: 20 }],
+        [{ text: `  ${SUMMARY}  ` }, { input: 900, output: 30 }],
         [{ toolCalls: [note("b", 2)] }, { input: 300, output: 10 }],
         [{ text: "done" }, { input: 320, output: 5 }],
       ],
       { assignments: [{ background: "the diff", text: "part 1" }], contextWindow: 1000 },
     );
 
-    expect(HarnessBase.COMPACT_AT).toBe(0.8);
+    expect(new ContextGauge(1000).ceiling).toBe(850);
     expect(mock.calls.length).toBe(5);
 
     const summaryCall = mock.calls[2];
+    const request = userTexts(summaryCall).at(-1);
 
     expect(summaryCall?.toolChoice).toEqual({ type: "none" });
-    expect(userTexts(summaryCall).at(-1)).toContain("This session is close to the size limit of its context.");
-    expect(userTexts(summaryCall).at(-1)).toContain("Your notebook is kept as it is");
+    expect(request).toStartWith("This session is close to the size limit of its context. ");
+    expect(request).toContain(SessionCompactor.DEFAULT.instructions);
+    expect(request).toEndWith("Your notebook is kept as it is, so do not repeat what is in it.");
     expect(promptText(summaryCall)).toContain("big.ts");
+    expect(nonUser(summaryCall).length).toBe(4);
 
-    expect(userTexts(mock.calls[3])).toEqual([
+    const [context, background, text, checkpoint, goOn, ...rest] = userTexts(mock.calls[3]);
+
+    expect([context, background, text, goOn, rest]).toEqual([
       "diff",
       "the diff",
       "part 1",
-      "The earlier part of this session was taken out to make room. This is the summary you wrote of it:\n\nRead a.ts and big.ts. Open: the caller of f.",
-      "Go on from where the summary ends.",
+      "Go on from where the checkpoint ends.",
+      [],
     ]);
 
-    expect(mock.calls[3]?.prompt.filter((message) => message.role !== "user" && message.role !== "system")).toEqual([]);
+    expect(checkpoint).toStartWith(
+      `The earlier part of this session was taken out to make room. This checkpoint takes its place.\n\nYour notebook holds these notes:\na\n\nThis is the summary you wrote of the part that was taken out:\n\n${SUMMARY}\n\nThese are your last steps before that, as a text record between the two lines that begin with record-`,
+    );
+
+    expect(checkpoint).toMatch(
+      /\n\n(record-[0-9a-f]{8}) begin\n\[call read_file\] \{"path":"a\.ts"\}\n\[result read_file\] \{"content":"1: x"\}\n\n\[call read_file\] \{"path":"big\.ts"\}\n\[call write_note\] .*\n\[result read_file\] .*\n\[result write_note\] .*\n\1 end$/,
+    );
+
+    expect(nonUser(mock.calls[3])).toEqual([]);
 
     expect(result).toMatchObject({ value: [{ n: 1 }, { n: 2 }], partialReason: undefined, steps: 4, compactions: 1 });
     expect(result.assignments).toMatchObject([{ partialReason: undefined, keys: ["a", "b"] }]);
-    expect(result.totals).toMatchObject({ calls: 5, inputTokens: 2800, outputTokens: 75 });
+    expect(result.totals).toMatchObject({ calls: 5, inputTokens: 2860, outputTokens: 75 });
 
     expect(lines.filter((line) => line.message === "session compacted").map((line) => line.fields)).toEqual([
-      { harness: "test", compactions: 1, input_tokens: 900, output_tokens: 30 },
+      {
+        harness: "test",
+        compactions: 1,
+        cause: "size",
+        held_tokens: 879,
+        shrink: undefined,
+        summary_calls: 1,
+        input_tokens: 900,
+        output_tokens: 30,
+      },
     ]);
   });
 
-  test("a step that ends an assignment over the limit compacts before the next: the old assignment goes, the summary and the next one stay", async () => {
+  test("the size of a session counts the tool results the last step has not seen, at three characters a token", async () => {
+    const under = await assigned([[{ toolCalls: [read("a.ts")] }, { input: 833, output: 10 }], { text: "done" }], {
+      contextWindow: 1000,
+    });
+
+    expect(under.result.compactions).toBe(0);
+
+    const over = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 834, output: 10 }],
+        { text: SUMMARY },
+        [{ text: "done" }, { input: 100, output: 5 }],
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(ContextGauge.CHARS_PER_TOKEN).toBe(3);
+    expect(JSON.stringify({ content: "1: x" }).length).toBe(18);
+    expect(over.result.compactions).toBe(1);
+    expect(over.lines.find((line) => line.message === "session compacted")?.fields.held_tokens).toBe(850);
+  });
+
+  test("the reserve is 15% of the window, and at least 16 000 tokens from a window of 32 000", () => {
+    expect(
+      [1000, 31_999, 32_000, 64_000, 200_000, 1_000_000].map((window) => new ContextGauge(window).ceiling),
+    ).toEqual([850, 27_200, 16_000, 48_000, 170_000, 850_000]);
+
+    expect(new ContextGauge(undefined).ceiling).toBeUndefined();
+    expect(new ContextGauge(undefined).full(1_000_000)).toBe(false);
+  });
+
+  test("a step that ends an assignment over the limit compacts before the next: the old assignment goes, and the checkpoint stands between the next background and its text", async () => {
     const { result, mock } = await assigned(
       [
         [{ toolCalls: [note("a", 1)] }, { input: 400, output: 10 }],
         [{ text: "done" }, { input: 850, output: 5 }],
-        [{ text: "Part 1 is reviewed." }, { input: 860, output: 10 }],
+        [{ text: "## Done\nPart 1 is reviewed." }, { input: 860, output: 10 }],
         [{ text: "done" }, { input: 200, output: 5 }],
       ],
       {
@@ -352,13 +422,12 @@ describe("compaction", () => {
       },
     );
 
-    expect(userTexts(mock.calls[3])).toEqual([
-      "diff",
-      "The earlier part of this session was taken out to make room. This is the summary you wrote of it:\n\nPart 1 is reviewed.",
-      "diff 2",
-      "part 2",
-    ]);
+    const texts = userTexts(mock.calls[3]);
 
+    expect(texts.length).toBe(4);
+    expect([texts[0], texts[1], texts[3]]).toEqual(["diff", "diff 2", "part 2"]);
+    expect(texts[2]).toContain("\n\n## Done\nPart 1 is reviewed.");
+    expect(texts.join("\n")).not.toContain("diff 1");
     expect(result).toMatchObject({ partialReason: undefined, compactions: 1 });
 
     expect(result.assignments).toMatchObject([
@@ -367,33 +436,156 @@ describe("compaction", () => {
     ]);
   });
 
+  test("an assignment that would not fit beside what the session holds is given after a compaction, not before", async () => {
+    const background = "x".repeat(900);
+
+    const fits = await assigned([[{ text: "done" }, { input: 540, output: 5 }], { text: "done" }], {
+      assignments: [{ text: "part 1" }, { background, text: "part 2" }],
+      contextWindow: 1000,
+    });
+
+    expect(fits.result.compactions).toBe(0);
+    expect(userTexts(fits.mock.calls[1])).toEqual(["diff", "part 1", background, "part 2"]);
+
+    const tight = await assigned(
+      [
+        [{ text: "done" }, { input: 545, output: 5 }],
+        { text: "## Done\nPart 1." },
+        [{ text: "done" }, { input: 400, output: 5 }],
+      ],
+      { assignments: [{ text: "part 1" }, { background, text: "part 2" }], contextWindow: 1000 },
+    );
+
+    const texts = userTexts(tight.mock.calls[2]);
+
+    expect(tight.result.compactions).toBe(1);
+    expect([texts[0], texts[1], texts[3], texts.length]).toEqual(["diff", background, "part 2", 4]);
+    expect(texts[2]).toContain("## Done\nPart 1.");
+    expect(texts[2]).toMatch(/\n(record-[0-9a-f]{8}) begin\n\[assistant\] done\n\1 end$/);
+  });
+
   test("a run without assignments is compacted too, and the last assignment that ends over the limit is not", async () => {
     const { result, mock } = await assigned(
       [
         [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
-        [{ text: "Read a.ts." }, { input: 910, output: 10 }],
+        [{ text: "## Done\nRead a.ts." }, { input: 910, output: 10 }],
         [{ toolCalls: [note("a", 1)] }, { input: 100, output: 10 }],
         [{ text: "done" }, { input: 990, output: 5 }],
       ],
       { contextWindow: 1000 },
     );
 
-    expect(userTexts(mock.calls[2])).toEqual([
-      "diff",
-      "The earlier part of this session was taken out to make room. This is the summary you wrote of it:\n\nRead a.ts.",
-      "Go on from where the summary ends.",
-    ]);
+    const texts = userTexts(mock.calls[2]);
 
+    expect([texts[0], texts[2], texts.length]).toEqual(["diff", "Go on from where the checkpoint ends.", 3]);
+    expect(texts[1]).toContain("Your notebook holds these notes:\nthe notebook is empty\n\n");
     expect(mock.calls.length).toBe(4);
     expect(result).toMatchObject({ value: [{ n: 1 }], partialReason: undefined, compactions: 1, assignments: [] });
   });
 
-  test("a session that is over the limit right after a compaction ends the run with an error that names the sizes", async () => {
+  test("a second compaction asks for a new summary made from the checkpoint the session holds and the work since", async () => {
+    const { result, mock } = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a.ts." },
+        [{ toolCalls: [read("b.ts")] }, { input: 300, output: 10 }],
+        [{ toolCalls: [read("c.ts")] }, { input: 870, output: 10 }],
+        { text: "## Done\nRead a.ts, b.ts and c.ts." },
+        [{ text: "done" }, { input: 300, output: 5 }],
+      ],
+      { contextWindow: 1000 },
+    );
+
+    const again = userTexts(mock.calls[4]).at(-1);
+
+    expect(userTexts(mock.calls[1]).at(-1)).not.toContain("an earlier compaction");
+    expect(again).toStartWith("This session is close to the size limit of its context again. It holds a checkpoint ");
+    expect(again).toContain("Where the two disagree, the later work counts.");
+    expect(promptText(mock.calls[4])).toContain("## Done\\nRead a.ts.");
+
+    const last = userTexts(mock.calls[5]);
+
+    expect(last.length).toBe(3);
+    expect(last[1]).toContain("## Done\nRead a.ts, b.ts and c.ts.");
+    expect(last[1]).not.toContain("## Done\nRead a.ts.\n");
+    expect(last[1]).toContain('[call read_file] {"path":"c.ts"}');
+    expect(result.compactions).toBe(2);
+  });
+
+  test("the headings and the facts of the run's compaction are used: the request asks for the headings, and the facts stand in the checkpoint in place of the notebook's list", async () => {
+    let asked = 0;
+
+    const compaction: Compaction = {
+      instructions: "## Reviewed\nThe files you are done with.\n\n## Leads\nWhat you still want to check.",
+      headings: ["## Reviewed", "## Leads"],
+      facts: () => {
+        asked++;
+
+        return "## Files read\n- a.ts 1-40";
+      },
+    };
+
+    const { result, mock } = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Reviewed\na.ts\n\n## Leads\nnone" },
+        [{ text: "done" }, { input: 300, output: 5 }],
+      ],
+      { contextWindow: 1000, compaction },
+    );
+
+    const request = userTexts(mock.calls[1]).at(-1);
+    const checkpoint = userTexts(mock.calls[2])[1];
+
+    expect(request).toContain(compaction.instructions);
+    expect(request).not.toContain("## Found out");
+    expect(checkpoint).toContain("\n\n## Files read\n- a.ts 1-40\n\nThis is the summary you wrote");
+    expect(checkpoint).not.toContain("Your notebook holds these notes:");
+    expect(asked).toBe(1);
+    expect(result.compactions).toBe(1);
+  });
+
+  test("a summary without any of the headings is asked for once more, and a second one ends the run", async () => {
+    const nudged = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        [{ text: "I read a.ts." }, { input: 910, output: 10 }],
+        [{ text: "## Done\nRead a.ts." }, { input: 930, output: 10 }],
+        [{ text: "done" }, { input: 300, output: 5 }],
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(userTexts(nudged.mock.calls[1]).at(-1)).not.toContain("cannot be used");
+
+    expect(userTexts(nudged.mock.calls[2]).at(-1)).toEndWith(
+      "A summary without these headings cannot be used. Write each heading on a line of its own, exactly as it is given above.",
+    );
+
+    expect(userTexts(nudged.mock.calls[3])[1]).toContain("## Done\nRead a.ts.");
+    expect(nudged.result).toMatchObject({ partialReason: undefined, compactions: 1 });
+    expect(nudged.result.totals).toMatchObject({ calls: 4, inputTokens: 3040 });
+    expect(nudged.lines.find((line) => line.message === "session compacted")?.fields.summary_calls).toBe(2);
+
+    const failed = await assigned(
+      [[{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }], { text: "I read a.ts." }, { text: "Done: a.ts" }],
+      { contextWindow: 1000 },
+    );
+
+    expect(failed.result).toMatchObject({
+      partialReason: "model_error",
+      error:
+        "the session could not be compacted: the model wrote a summary without the headings it was asked for, twice",
+      compactions: 0,
+    });
+  });
+
+  test("a session whose first request after a compaction does not leave the reserve free ends the run with an error that names the sizes", async () => {
     const { result, mock, notebook } = await assigned(
       [
-        [{ toolCalls: [note("a", 1), read("a.ts")] }, { input: 820, output: 10 }],
-        [{ text: "Read a.ts." }, { input: 830, output: 10 }],
-        [{ toolCalls: [read("b.ts")] }, { input: 805, output: 10 }],
+        [{ toolCalls: [note("a", 1), read("a.ts")] }, { input: 850, output: 10 }],
+        [{ text: "## Done\nRead a.ts." }, { input: 830, output: 10 }],
+        [{ toolCalls: [read("b.ts")] }, { input: 850, output: 10 }],
       ],
       { contextWindow: 1000 },
     );
@@ -403,14 +595,29 @@ describe("compaction", () => {
     expect(result).toMatchObject({
       partialReason: "model_error",
       error:
-        "the session holds 815 tokens right after a compaction, which is over 80% of the context window of 1000 tokens",
+        "the session holds 850 tokens right after a compaction, which does not leave the reserve of the context window of 1000 tokens free",
       compactions: 1,
     });
 
     expect(notebook.keys()).toEqual(["a"]);
   });
 
-  test("a summary call that fails or writes nothing ends the run and says that the session could not be compacted", async () => {
+  test("a first step after a compaction that fits and then grows over the limit is compacted again", async () => {
+    const { result } = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a.ts." },
+        [{ toolCalls: [read("b.ts")] }, { input: 840, output: 10 }],
+        { text: "## Done\nRead a.ts and b.ts." },
+        [{ text: "done" }, { input: 300, output: 5 }],
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(result).toMatchObject({ partialReason: undefined, compactions: 2 });
+  });
+
+  test("a summary call that fails, writes nothing or runs into the output limit ends the run and says that the session could not be compacted", async () => {
     const failed = await assigned(
       [[{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }], { error: new Error("overloaded") }],
       { contextWindow: 1000 },
@@ -430,6 +637,16 @@ describe("compaction", () => {
     });
 
     expect(empty.lines.filter((line) => line.message === "compaction failed").length).toBe(1);
+
+    const cut = await assigned(
+      [[{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }], { text: "## Done\nRead a", finish: "length" }],
+      { contextWindow: 1000 },
+    );
+
+    expect(cut.result).toMatchObject({
+      partialReason: "model_error",
+      error: "the session could not be compacted: the summary was cut off at the output limit",
+    });
   });
 
   test("a session under the limit is never compacted, and a context window that is no positive whole number is refused", async () => {
@@ -448,13 +665,13 @@ describe("compaction", () => {
     }
   });
 
-  test("a session that wraps another and forwards the three methods is compacted, and the summary call is in its usage", async () => {
+  test("a session that wraps another and forwards the four methods is compacted, and the summary call is in its usage", async () => {
     const sessions: RecordingSession[] = [];
 
     const { result } = await assigned(
       [
         [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
-        [{ text: "Read a.ts." }, { input: 910, output: 10 }],
+        [{ text: "## Done\nRead a.ts." }, { input: 910, output: 10 }],
         [{ text: "done" }, { input: 100, output: 5 }],
       ],
       {
@@ -477,7 +694,7 @@ describe("compaction", () => {
     expect(sessions[0]?.usage).toEqual([...result.usage]);
   });
 
-  test("a session without send, summarize and restart is refused before the first model call when the run needs them", async () => {
+  test("a session without send, summarize, restart and recent is refused before the first model call when the run needs them", async () => {
     let started = 0;
 
     const bare: LlmAdapter = {
@@ -498,7 +715,7 @@ describe("compaction", () => {
     const notebook = () => new Notebook({ entry: addInput, holds: "one number" });
 
     const message =
-      "the session of the model client none/bare has no send, summarize, restart; a run with assignments or a context window needs them, and a session that wraps another must forward them";
+      "the session of the model client none/bare has no send, summarize, restart, recent; a run with assignments or a context window needs them, and a session that wraps another must forward them";
 
     await expect(
       new TestHarness().runWithNotes("request", { ...options, assignments: [{ text: "part 1" }] }, notebook()),
@@ -524,8 +741,177 @@ describe("compaction", () => {
     expect(result.compactions).toBe(0);
 
     expect(
-      lines.filter((line) => line.message === "model step without token counts, so the session cannot be compacted")
-        .length,
+      lines.filter(
+        (line) => line.message === "model step without token counts, so the size of the session is not known",
+      ).length,
     ).toBe(1);
+  });
+});
+
+describe("a request the provider refuses as too long", () => {
+  test("a refused model step is answered with a compaction whose summary request is a shortened text record, with or without a context window, and the step is made again", async () => {
+    for (const contextWindow of [undefined, 100_000]) {
+      const { result, mock, lines } = await assigned(
+        [
+          { toolCalls: [read("a.ts")] },
+          { toolCalls: [read("b.ts")] },
+          { error: TOO_LONG() },
+          { text: "## Done\nRead a.ts and b.ts." },
+          { toolCalls: [note("a", 1)] },
+          { text: "done" },
+        ],
+        {
+          assignments: [{ background: "the diff", text: "part 1" }],
+          ...(contextWindow === undefined ? {} : { contextWindow }),
+        },
+      );
+
+      const summaryCall = mock.calls[3];
+      const texts = userTexts(summaryCall);
+
+      expect(nonUser(summaryCall)).toEqual([]);
+      expect(texts.slice(0, 2)).toEqual(["diff", "the diff"]);
+      expect(texts[2]).toStartWith("The work of this session so far follows as a text record, shortened where");
+      expect(texts[2]).toContain('[user] part 1\n\n[call read_file] {"path":"b.ts"}');
+      expect(texts[2]).toContain("This session is close to the size limit of its context.");
+
+      expect(userTexts(mock.calls[4]).slice(0, 3)).toEqual(["diff", "the diff", "part 1"]);
+      expect(userTexts(mock.calls[4])[3]).toContain("## Done\nRead a.ts and b.ts.");
+      expect(result).toMatchObject({ value: [{ n: 1 }], partialReason: undefined, compactions: 1 });
+
+      expect(lines.find((line) => line.message === "session compacted")?.fields).toMatchObject({
+        cause: "refused",
+        shrink: 0.85,
+      });
+
+      expect(lines.filter((line) => line.message === "model step refused as too long").length).toBe(1);
+    }
+  });
+
+  test("a second refusal right after that compaction ends the run, and one after a step that worked is answered again", async () => {
+    const twice = await assigned(
+      [{ toolCalls: [read("a.ts")] }, { error: TOO_LONG() }, { text: "## Done\nRead a.ts." }, { error: TOO_LONG() }],
+      {},
+    );
+
+    expect(twice.result).toMatchObject({
+      partialReason: "model_error",
+      error: "the provider refused the session as too long again right after a compaction",
+      compactions: 1,
+    });
+
+    const later = await assigned(
+      [
+        { error: TOO_LONG() },
+        { text: "## Done\nNothing yet." },
+        { toolCalls: [read("a.ts")] },
+        { error: TOO_LONG() },
+        { text: "## Done\nRead a.ts." },
+        { text: "done" },
+      ],
+      {},
+    );
+
+    expect(later.result).toMatchObject({ partialReason: undefined, compactions: 2 });
+  });
+
+  test("a refused summary request is sent again shortened, one step after the other, and the run ends when the shortest is refused too", async () => {
+    expect(SessionCompactor.SHRINK_STEPS).toEqual([0.85, 0.7, 0.5, 0.35]);
+
+    const recovered = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { error: TOO_LONG() },
+        { error: TOO_LONG() },
+        { text: "## Done\nRead a.ts." },
+        [{ text: "done" }, { input: 300, output: 5 }],
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(nonUser(recovered.mock.calls[1]).length).toBe(2);
+    expect(nonUser(recovered.mock.calls[2])).toEqual([]);
+    expect(nonUser(recovered.mock.calls[3])).toEqual([]);
+
+    expect(recovered.lines.find((line) => line.message === "session compacted")?.fields).toMatchObject({
+      cause: "size",
+      shrink: 0.7,
+      summary_calls: 3,
+    });
+
+    expect(recovered.result).toMatchObject({ partialReason: undefined, compactions: 1 });
+
+    const lost = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        ...Array.from({ length: 5 }, () => ({ error: TOO_LONG() })),
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(lost.mock.calls.length).toBe(6);
+    expect(lost.result).toMatchObject({ partialReason: "model_error", compactions: 0 });
+    expect(lost.result.error).toContain("the session could not be compacted: ");
+    expect(lost.result.error).toContain("prompt is too long");
+  });
+});
+
+describe("fresh assignments", () => {
+  test("a fresh assignment starts from the start of the session: the work before it is dropped without a summary, and its background stays", async () => {
+    const { result, mock, notebook } = await assigned(
+      [
+        { toolCalls: [read("a.ts")] },
+        { toolCalls: [note("finding-1", 1)] },
+        { toolCalls: [read("b.ts"), note("finding-2", 2)] },
+        { toolCalls: [note("finding-3", 3)] },
+      ],
+      {
+        assignments: [
+          { background: "the diff", text: "finding 1", key: "finding-1", fresh: true },
+          { background: "the diff", text: "finding 2", key: "finding-2", fresh: true },
+          { background: "another diff", text: "finding 3", key: "finding-3", fresh: true },
+        ],
+        contextWindow: 1000,
+      },
+    );
+
+    expect(mock.calls.length).toBe(4);
+    expect(userTexts(mock.calls[1])).toEqual(["diff", "the diff", "finding 1"]);
+    expect(nonUser(mock.calls[1]).length).toBe(2);
+    expect(userTexts(mock.calls[2])).toEqual(["diff", "the diff", "finding 2"]);
+    expect(nonUser(mock.calls[2])).toEqual([]);
+    expect(userTexts(mock.calls[3])).toEqual(["diff", "another diff", "finding 3"]);
+    expect(nonUser(mock.calls[3])).toEqual([]);
+    expect(notebook.keys()).toEqual(["finding-1", "finding-2", "finding-3"]);
+    expect(result).toMatchObject({ partialReason: undefined, compactions: 0 });
+
+    expect(result.assignments.map((assignment) => assignment.keys)).toEqual([
+      ["finding-1"],
+      ["finding-2"],
+      ["finding-3"],
+    ]);
+  });
+
+  test("a fresh assignment needs no compaction even when the step before it filled the session, and one that fills the session by itself is compacted", async () => {
+    const { result, mock } = await assigned(
+      [
+        [{ toolCalls: [note("finding-1", 1)] }, { input: 900, output: 10 }],
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a.ts for finding 2." },
+        [{ toolCalls: [note("finding-2", 2)] }, { input: 300, output: 10 }],
+      ],
+      {
+        assignments: [
+          { background: "the diff", text: "finding 1", key: "finding-1" },
+          { background: "the diff", text: "finding 2", key: "finding-2", fresh: true },
+        ],
+        contextWindow: 1000,
+      },
+    );
+
+    expect(userTexts(mock.calls[1])).toEqual(["diff", "the diff", "finding 2"]);
+    expect(userTexts(mock.calls[3]).slice(0, 3)).toEqual(["diff", "the diff", "finding 2"]);
+    expect(userTexts(mock.calls[2]).at(-1)).toStartWith("This session is close to the size limit of its context. ");
+    expect(result).toMatchObject({ partialReason: undefined, compactions: 1 });
   });
 });

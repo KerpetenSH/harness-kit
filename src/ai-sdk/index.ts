@@ -1,4 +1,6 @@
 export { AiSdkAdapter } from "./adapter/AiSdkAdapter.ts";
+export { isContextOverflow } from "./adapter/adapter-utils.ts";
+export { SessionTranscript } from "./adapter/SessionTranscript.ts";
 export type { AiSdkAdapterOptions, AiSdkSettings } from "./adapter/types/adapter.ts";
 export { ChatGptAdapter } from "./chatgpt/ChatGptAdapter.ts";
 export { ChatGptError } from "./chatgpt/ChatGptError.ts";

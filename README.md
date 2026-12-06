@@ -62,7 +62,9 @@ const run = await harness.runWithNotes(
 run.assignments[1]?.keys.map((key) => notes.get(key));
 ```
 
-The first assignment is sent with the context, and each later one when the model ended the one before. When a model step reaches 80% of the context window, the model writes a summary of its work, and the session goes on with the context, the open assignment and that summary. The notebook is not part of the session, so its notes outlive every compaction.
+The first assignment is sent with the context, and each later one when the model ended the one before. An assignment with `fresh: true` starts from the start of the session instead: the work before it is dropped without a summary, and the model sees the context, the assignment's `background` and its `text`.
+
+Before a request that would not leave 15% of the context window free, the model writes a summary of its work, and the session goes on with the context, the open assignment and a checkpoint: the summary, and the last steps of the session as plain text. The harness says what the summary must keep with a `compaction` in the options, its instructions and the headings the summary is checked by; left out, the kit's own are used. A request the provider refuses as too long is answered the same way, with or without a `contextWindow`. The notebook is not part of the session, so its notes outlive every compaction.
 
 A provider adapter of the `ai-sdk` entry point asks the provider for that size:
 

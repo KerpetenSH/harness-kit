@@ -61,3 +61,12 @@ export interface ClosingStep {
   readonly text: string;
   readonly step: StepResult<ToolSet>;
 }
+
+/**
+ * One user message or one step of a transcript. `renders` holds a step at three levels of detail: whole, with its
+ * tool results cut, and without them. A user message has the same text at every level.
+ */
+export interface TranscriptUnit {
+  readonly step: boolean;
+  readonly renders: readonly string[];
+}
