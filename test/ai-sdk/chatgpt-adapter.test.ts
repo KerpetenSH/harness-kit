@@ -702,4 +702,22 @@ describe("ChatGptAdapter", () => {
     expect(ChatGptError.from({ statusCode: 500, responseBody: "{}" })).toBeUndefined();
     expect(ChatGptError.from(new Error("network down"))).toBeUndefined();
   });
+
+  test("an SSE error event carrying a context overflow code and message surfaces both and triggers context_overflow", async () => {
+    script(
+      sse([
+        created(),
+        {
+          type: "error",
+          error: { code: "context_length_exceeded", message: "Your input exceeds the context window" },
+        },
+      ]),
+    );
+
+    const tools = await client(adapter()).start(INPUT).runTools(hooks(), signal());
+
+    expect(tools).toMatchObject({ ok: false, kind: "context_overflow" });
+    expect(tools.ok ? "" : tools.error).toContain("context_length_exceeded");
+    expect(tools.ok ? "" : tools.error).toContain("Your input exceeds the context window");
+  });
 });

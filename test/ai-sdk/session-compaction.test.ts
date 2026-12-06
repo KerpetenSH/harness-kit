@@ -39,7 +39,15 @@ function session(script: Parameters<typeof scriptedModel>[0], answer: (call: Llm
 }
 
 function marked(call: LanguageModelV4CallOptions | undefined): boolean[] {
-  return (call?.prompt ?? []).map((message) => JSON.stringify(message).includes('"cacheControl":{"type":"ephemeral"}'));
+  return (call?.prompt ?? []).flatMap((message) => {
+    if (message.role === "user") {
+      return message.content
+        .filter((part) => part.type === "text")
+        .map((part) => JSON.stringify(part).includes('"cacheControl":{"type":"ephemeral"}'));
+    }
+
+    return [JSON.stringify(message).includes('"cacheControl":{"type":"ephemeral"}')];
+  });
 }
 
 function userTexts(call: LanguageModelV4CallOptions | undefined): string[] {
@@ -66,6 +74,7 @@ describe("the stable start of a session", () => {
     s.send?.("part 1");
     await s.runTools(hooks, signal());
 
+    expect(calls[0]?.prompt.map((message) => message.role)).toEqual(["system", "user"]);
     expect(marked(calls[0])).toEqual([true, true, true, true]);
     expect(marked(calls[1])).toEqual([true, true, true, false, false, true]);
     expect(marked(calls[2])).toEqual([true, true, true, false, false, false, false, true]);
@@ -80,6 +89,7 @@ describe("the stable start of a session", () => {
     s.send?.("part 2");
     await s.runTools(hooks, signal());
 
+    expect(calls[1]?.prompt.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(marked(calls[1])).toEqual([true, true, false, false, false, true]);
   });
 
@@ -93,18 +103,18 @@ describe("the stable start of a session", () => {
     await s.runTools(hooks, signal());
 
     expect(userTexts(calls[2])).toEqual(["the context", "diff 2", "checkpoint", "part 2"]);
-    expect(calls[2]?.prompt.length).toBe(5);
+    expect(calls[2]?.prompt.map((message) => message.role)).toEqual(["system", "user"]);
     expect(marked(calls[2])).toEqual([true, true, true, false, true]);
 
     await s.summarize?.("write a summary", signal());
 
-    expect(marked(calls[3])).toEqual([true, true, true, false, false, false, true]);
-    expect(calls[3]?.toolChoice).toEqual({ type: "none" });
+    expect(marked(calls[3])).toEqual([true, true, true, false, true, false, false]);
+    expect(calls[3]?.toolChoice).toEqual({ type: "auto" });
   });
 });
 
 describe("a summary request", () => {
-  test("a shortened request keeps the stable start as it is and sends the rest as one text record before the request", async () => {
+  test("a shortened request keeps the stable start as it is, sends the rest as one unmarked text record, and disables tools", async () => {
     const big = "y".repeat(9_000);
 
     const {
@@ -121,9 +131,10 @@ describe("a summary request", () => {
     const texts = userTexts(calls[3]);
 
     expect(outcome).toMatchObject({ ok: true, summary: "summary" });
-    expect(calls[3]?.prompt.map((message) => message.role)).toEqual(["system", "user", "user", "user"]);
+    expect(calls[3]?.toolChoice).toEqual({ type: "none" });
+    expect(calls[3]?.prompt.map((message) => message.role)).toEqual(["system", "user"]);
     expect(texts.slice(0, 2)).toEqual(["the context", "the diff"]);
-    expect(marked(calls[3])).toEqual([true, true, true, true]);
+    expect(marked(calls[3])).toEqual([true, true, true, false]);
 
     expect(texts[2]).toStartWith(
       "The work of this session so far follows as a text record, shortened where it was too long.",
@@ -136,7 +147,54 @@ describe("a summary request", () => {
     expect(texts[2]?.length).toBeLessThan(9_100);
   });
 
-  test("a refused request fails with context_overflow, a cut-off reply is a failure, and neither changes the session", async () => {
+  test("in a multi-part session, a shrunk summary keeps only the active background and puts earlier backgrounds in the transcript", async () => {
+    const {
+      session: s,
+      calls,
+      hooks,
+    } = session([{ text: "part 1 done" }, { text: "part 2 active" }, { text: "summary" }]);
+
+    s.send?.(`diff 1 ${"x".repeat(6_000)}`, true);
+    s.send?.("part 1");
+    await s.runTools(hooks, signal());
+
+    s.send?.("diff 2 active", true);
+    s.send?.("part 2");
+    await s.runTools(hooks, signal());
+
+    const outcome = await s.summarize?.("write a summary", signal(), { shrink: 0.35 });
+    const texts = userTexts(calls[2]);
+
+    expect(outcome).toMatchObject({ ok: true, summary: "summary" });
+    expect(calls[2]?.toolChoice).toEqual({ type: "none" });
+    expect(texts.slice(0, 2)).toEqual(["the context", "diff 2 active"]);
+    expect(marked(calls[2])).toEqual([true, true, true, false]);
+    expect(texts[2]).toContain("earlier message left out");
+    expect(texts[2]).not.toContain("x".repeat(2_000));
+  });
+
+  test("reasoning blobs in assistant messages do not inflate the shrunk transcript budget", async () => {
+    const { session: s, calls } = session([{ text: "summary" }]);
+    const blob = "r".repeat(50_000);
+    const messages = (s as unknown as { messages: ModelMessage[] }).messages;
+
+    messages.push({
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: blob },
+        { type: "text", text: "concise answer" },
+      ],
+    });
+
+    const outcome = await s.summarize?.("write a summary", signal(), { shrink: 0.5 });
+    const record = userTexts(calls[0]).at(-1) ?? "";
+
+    expect(outcome).toMatchObject({ ok: true, summary: "summary" });
+    expect(record).toContain("[assistant] concise answer");
+    expect(record.length).toBeLessThan(1_000);
+  });
+
+  test("a refused request fails with context_overflow, a partial cut-off returns cutOff, an empty cut-off fails, and neither changes the session", async () => {
     const {
       session: s,
       calls,
@@ -145,6 +203,7 @@ describe("a summary request", () => {
       { text: "done" },
       { error: apiError("prompt is too long: 250000 tokens > 200000 maximum", 400) },
       { text: "## Done\nhalf a summ", finish: "length" },
+      { text: "", finish: "length" },
       { text: "done" },
     ]);
 
@@ -153,14 +212,21 @@ describe("a summary request", () => {
     expect(await s.summarize?.("write a summary", signal())).toMatchObject({ ok: false, kind: "context_overflow" });
 
     expect(await s.summarize?.("write a summary", signal())).toMatchObject({
+      ok: true,
+      summary: "## Done\nhalf a summ",
+      cutOff: true,
+    });
+
+    expect(await s.summarize?.("write a summary", signal())).toMatchObject({
       ok: false,
       kind: "model_error",
+      cutOff: true,
       error: "the summary was cut off at the output limit",
     });
 
     await s.runTools(hooks, signal());
 
-    expect(calls[3]?.prompt.length).toBe(3);
+    expect(calls[4]?.prompt.length).toBe(3);
   });
 
   test("a tool step the provider refuses as too long fails with context_overflow, and any other error with model_error", async () => {
@@ -258,12 +324,36 @@ describe("SessionTranscript", () => {
 
     expect(transcript.fitted(0)).toBe(
       [
-        "[2 older steps left out]",
-        "[user] part 1",
+        "[2 older steps, 1 older message left out]",
         "[user] part 2",
         '[assistant] reading c.ts\n[call read_file] {"path":"c.ts"}\n[result read_file] (left out, 3000 characters)',
       ].join("\n\n"),
     );
+  });
+
+  test("fitted clips large older user messages first, drops them before the latest user message, and clips an oversized newest step", () => {
+    const withLargeUsers = new SessionTranscript([
+      { role: "user", content: `old diff ${"u".repeat(10_000)}` },
+      { role: "user", content: "latest user task" },
+      ...step("d.ts", "d".repeat(10_000)),
+    ]);
+
+    const clipped = withLargeUsers.fitted(6_000);
+
+    expect(clipped).toContain("characters cut]…");
+    expect(clipped).toContain("[user] latest user task");
+
+    const tight = withLargeUsers.fitted(150);
+
+    expect(tight).toStartWith("[1 older message left out]\n\n[user] latest user task");
+    expect(tight.length).toBeLessThanOrEqual(200);
+
+    const hugeOnlyStep = new SessionTranscript([
+      { role: "assistant", content: [{ type: "text", text: "e".repeat(1_000) }] },
+    ]).fitted(400);
+
+    expect(hugeOnlyStep.length).toBeLessThanOrEqual(450);
+    expect(hugeOnlyStep).toContain("characters cut]…");
   });
 
   test("recent cuts the newest step when it alone is too long, and never splits a surrogate pair", () => {
@@ -294,6 +384,9 @@ describe("isContextOverflow", () => {
       "Your input exceeds the context window of this model.",
       "Input is too long for requested model.",
       "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+      "Please reduce the length of the messages or completion.",
+      "Too many tokens in your input.",
+      "input length and max_tokens exceed context limit",
     ];
 
     for (const text of texts) expect(isContextOverflow(apiError(text, 400))).toBe(true);

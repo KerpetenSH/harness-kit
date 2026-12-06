@@ -35,6 +35,7 @@ export interface ToolPhaseHooks {
   readonly onCutOffCall: (call: LlmToolCall) => void;
   readonly shouldStop: () => boolean;
   readonly onUsage: (usage: CallUsage) => void;
+  readonly onStepError?: (usage: CallUsage) => void;
 }
 
 /**
@@ -54,7 +55,7 @@ export type FinalizeOutcome<T> =
   | { readonly ok: true; readonly value: T; readonly usage: readonly CallUsage[] }
   | {
       readonly ok: false;
-      readonly kind: LlmFailureKind;
+      readonly kind: LlmFailureKind | "context_overflow";
       readonly error: string;
       readonly usage: readonly CallUsage[];
     };
@@ -70,12 +71,15 @@ export type ClosingAnswer<T> =
 
 /** The text the model wrote when `summarize` asked it, or why the call gave none. */
 export type SummaryOutcome =
-  | { readonly ok: true; readonly summary: string; readonly usage: CallUsage }
+  | { readonly ok: true; readonly summary: string; readonly usage: CallUsage; readonly cutOff?: boolean }
   | {
       readonly ok: false;
       readonly kind: SessionFailureKind;
       readonly error: string;
       readonly usage: CallUsage;
+      readonly calledTool?: boolean;
+      readonly cutOff?: boolean;
+      readonly sentChars?: number;
     };
 
 /**
@@ -96,6 +100,8 @@ export interface SummaryOptions {
    * steps themselves go; the newest step is never left out. For a request the provider refused as too long.
    */
   readonly shrink?: number;
+  /** Whether to forbid tool calls (`toolChoice: "none"`). Leave unset to keep the active tool prefix cached. */
+  readonly disableTools?: boolean;
 }
 
 export interface SessionInput {
@@ -157,4 +163,5 @@ export interface LlmAdapter {
   readonly provider: string;
   readonly model: string;
   start(input: SessionInput): LlmSession;
+  contextWindow?(signal: AbortSignal): Promise<number | undefined>;
 }

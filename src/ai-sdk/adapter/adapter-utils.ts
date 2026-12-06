@@ -6,11 +6,15 @@ const OVERFLOW_TEXTS: readonly RegExp[] = [
   /prompt is too long/i,
   /context[_ ]length[_ ]exceeded/i,
   /maximum context length/i,
-  /exceeds? the (available )?context (size|window|length)/i,
+  /exceeds? (the )?(available )?context (size|window|length|limit)/i,
   /context window (of|for) (this|the) model/i,
   /input is too long/i,
   /input token count.*exceeds/i,
   /request[_ ]too[_ ]large/i,
+  /reduce the length of the messages/i,
+  /tokens?[_ ]limit[_ ](exceeded|reached)/i,
+  /too many (input )?tokens/i,
+  /exceeded.*token limit/i,
 ];
 
 function overflowText(error: Error): string {

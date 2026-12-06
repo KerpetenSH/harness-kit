@@ -4,12 +4,14 @@ import type { TranscriptUnit } from "./types/adapter.ts";
 
 /**
  * The messages of a session as plain text. A step is a reply of the model with the results of the tools it called;
- * a user message stands alone. A step can be written at four levels of detail: whole, with its tool results cut,
- * without its tool results, and left out. A user message is always written whole.
+ * a user message stands alone. Steps and older user messages lose detail across four levels: whole, clipped, bare,
+ * and omitted. The newest step and the latest user message stay until the end and are clipped if still over `maxChars`.
  */
 export class SessionTranscript {
   /** The characters kept of a cut tool result or tool input: half from its start and half from its end. */
   public static readonly CLIP_CHARS = 2_000;
+
+  private static readonly MIN_CLIP_FLOOR = 250;
 
   private static readonly WHOLE = 0;
 
@@ -27,14 +29,19 @@ export class SessionTranscript {
     this.units = this.grouped(messages);
   }
 
+  /** Total length in characters when every unit is rendered whole. */
+  public get wholeLength(): number {
+    return this.length(this.units.map(() => SessionTranscript.WHOLE));
+  }
+
   /**
-   * The whole transcript, shortened until it has at most `maxChars` characters: the oldest steps lose detail first,
-   * one level at a time, and every step reaches a level before any reaches the next. The newest step is never left
-   * out, so the text can stay longer than `maxChars`. A line at the top says how many steps were left out.
+   * The whole transcript, shortened until it has at most `maxChars` characters: oldest steps lose detail first,
+   * followed by older user messages, and finally the newest step is clipped in its middle if still over budget.
    */
   public fitted(maxChars: number): string {
     const levels = this.units.map(() => SessionTranscript.WHOLE);
     const newest = this.units.findLastIndex((unit) => unit.step);
+    const lastUser = this.units.findLastIndex((unit) => !unit.step);
     let total = this.length(levels);
 
     for (const level of [SessionTranscript.CLIPPED, SessionTranscript.BARE, SessionTranscript.OMITTED]) {
@@ -42,16 +49,100 @@ export class SessionTranscript {
         if (total <= maxChars) break;
         if (!unit.step || (level === SessionTranscript.OMITTED && index === newest)) continue;
 
+        const current = levels[index] as number;
+
+        if (
+          level !== SessionTranscript.OMITTED &&
+          (unit.renders[level] as string).length >= (unit.renders[current] as string).length
+        ) {
+          continue;
+        }
+
+        levels[index] = level;
+        total = this.length(levels);
+      }
+
+      for (const [index, unit] of this.units.entries()) {
+        if (total <= maxChars) break;
+        if (unit.step) continue;
+        if (index === lastUser && level !== SessionTranscript.CLIPPED) continue;
+
+        const current = levels[index] as number;
+
+        if (
+          level !== SessionTranscript.OMITTED &&
+          (unit.renders[level] as string).length >= (unit.renders[current] as string).length
+        ) {
+          continue;
+        }
+
         levels[index] = level;
         total = this.length(levels);
       }
     }
 
-    const omitted = levels.filter((level) => level === SessionTranscript.OMITTED).length;
+    const omittedSteps = this.units.filter(
+      (unit, index) => unit.step && levels[index] === SessionTranscript.OMITTED,
+    ).length;
+
+    const omittedUsers = this.units.filter(
+      (unit, index) => !unit.step && levels[index] === SessionTranscript.OMITTED,
+    ).length;
+
+    const note = this.omittedNote(omittedSteps, omittedUsers);
+    const noteSize = note.length === 0 ? 0 : (note[0] as string).length + SessionTranscript.SEPARATOR.length;
     const texts = this.units.flatMap((unit, index) => this.rendered(unit, levels[index] as number));
-    const note = omitted === 0 ? [] : [`[${omitted} older ${omitted === 1 ? "step" : "steps"} left out]`];
+
+    if (total + noteSize > maxChars && texts.length > 0) {
+      const last = texts.at(-1) as string;
+
+      if (maxChars >= SessionTranscript.MIN_CLIP_FLOOR || last.length > SessionTranscript.MIN_CLIP_FLOOR) {
+        const budget = Math.max(
+          maxChars >= SessionTranscript.MIN_CLIP_FLOOR ? 0 : SessionTranscript.MIN_CLIP_FLOOR,
+          maxChars - noteSize,
+        );
+
+        const kept = this.clipLast(texts, budget);
+
+        return [...note, ...kept].join(SessionTranscript.SEPARATOR);
+      }
+    }
 
     return [...note, ...texts].join(SessionTranscript.SEPARATOR);
+  }
+
+  private omittedNote(steps: number, users: number): string[] {
+    if (steps === 0 && users === 0) return [];
+
+    const parts: string[] = [];
+
+    if (steps > 0) parts.push(`${steps} older ${steps === 1 ? "step" : "steps"}`);
+    if (users > 0) parts.push(`${users} older ${users === 1 ? "message" : "messages"}`);
+
+    return [`[${parts.join(", ")} left out]`];
+  }
+
+  private clipLast(texts: readonly string[], budget: number): string[] {
+    if (texts.length === 0) return [];
+
+    const prefix = texts.slice(0, -1);
+    const prefixChars = prefix.reduce((sum, item) => sum + item.length + SessionTranscript.SEPARATOR.length, 0);
+    const roomForLast = Math.max(0, budget - prefixChars);
+    const last = texts.at(-1) as string;
+
+    if (last.length <= roomForLast) return [...texts];
+
+    if (roomForLast > 0 && (roomForLast >= SessionTranscript.MIN_CLIP_FLOOR || prefix.length === 0)) {
+      return [...prefix, this.clipped(last, roomForLast)];
+    }
+
+    if (prefix.length > 0) {
+      const onlyLast = this.clipped(last, Math.max(0, budget));
+
+      return [onlyLast];
+    }
+
+    return [this.clipped(last, 0)];
   }
 
   /**
@@ -116,12 +207,17 @@ export class SessionTranscript {
       const step = group[0]?.role !== "user" && group[0]?.role !== "system";
       const whole = this.text(group, SessionTranscript.WHOLE);
 
-      return {
-        step,
-        renders: step
-          ? [whole, this.text(group, SessionTranscript.CLIPPED), this.text(group, SessionTranscript.BARE)]
-          : [whole, whole, whole],
-      };
+      if (step) {
+        return {
+          step: true,
+          renders: [whole, this.text(group, SessionTranscript.CLIPPED), this.text(group, SessionTranscript.BARE)],
+        };
+      }
+
+      const clipped = `[user] ${this.clipped(whole.slice("[user] ".length))}`;
+      const bare = `[user] (earlier message left out, ${whole.length} characters)`;
+
+      return { step: false, renders: [whole, clipped, bare] };
     });
   }
 

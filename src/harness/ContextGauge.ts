@@ -45,10 +45,16 @@ export class ContextGauge {
 
   /**
    * Takes the size of the session from the counts of the model step that just ended and the text added while it
-   * ran. Returns whether the step had counts; one without them leaves the size as it was.
+   * ran. Returns whether the step had counts; one without them clears unseen tool output and leaves held size as-is.
    */
   public measure(usage: CallUsage): boolean {
-    if (usage.inputTokens === undefined) return false;
+    const emptyZero = usage.inputTokens === 0 && (usage.outputTokens ?? 0) === 0;
+
+    if (usage.inputTokens === undefined || emptyZero) {
+      this.unseen = 0;
+
+      return false;
+    }
 
     this.counted = usage.inputTokens + (usage.outputTokens ?? 0) + this.tokens(this.unseen);
     this.unseen = 0;

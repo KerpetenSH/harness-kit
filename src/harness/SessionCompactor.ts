@@ -1,4 +1,5 @@
 import type { CallUsage, LlmSession } from "../llm/types/llm.ts";
+import { ContextGauge } from "./ContextGauge.ts";
 import type { Notebook } from "./Notebook.ts";
 import type { CheckpointOutcome, Compaction } from "./types/harness.ts";
 
@@ -19,6 +20,8 @@ import type { CheckpointOutcome, Compaction } from "./types/harness.ts";
 export class SessionCompactor<Note> {
   /** The most characters of the session's last steps a checkpoint keeps, about 10 000 tokens. */
   public static readonly KEPT_CHARS = 30_000;
+
+  private static readonly RECENT_SHARE = 0.15;
 
   /** The shares of the session a refused summary request is shortened to, one after the other. */
   public static readonly SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
@@ -50,6 +53,10 @@ export class SessionCompactor<Note> {
   private static readonly NUDGE =
     "A summary without these headings cannot be used. Write each heading on a line of its own, exactly as it is given above.";
 
+  private static readonly BREVITY_NUDGE = "Keep the summary brief so it fits within the output limit.";
+
+  private static readonly CUT_OFF_NOTE = "[summary cut off at output limit]";
+
   private static readonly NO_HEADINGS = "the model wrote a summary without the headings it was asked for, twice";
 
   private static readonly INTRO =
@@ -61,11 +68,25 @@ export class SessionCompactor<Note> {
 
   private readonly spec: Compaction;
   private readonly notes: Notebook<Note> | undefined;
+  private readonly maxRecentChars: number;
   private checkpointed = false;
 
-  public constructor(spec: Compaction | undefined, notes: Notebook<Note> | undefined) {
+  public constructor(spec: Compaction | undefined, notes: Notebook<Note> | undefined, window?: number) {
     this.spec = spec ?? SessionCompactor.DEFAULT;
     this.notes = notes;
+    this.maxRecentChars = SessionCompactor.keptChars(window);
+  }
+
+  /** Scales the recent-steps budget to the model's context window ceiling so small windows retain room. */
+  public static keptChars(window: number | undefined): number {
+    if (window === undefined) return SessionCompactor.KEPT_CHARS;
+
+    const ceiling = new ContextGauge(window).ceiling ?? window;
+
+    return Math.min(
+      SessionCompactor.KEPT_CHARS,
+      Math.max(1, Math.floor(ceiling * SessionCompactor.RECENT_SHARE * ContextGauge.CHARS_PER_TOKEN)),
+    );
   }
 
   /** Tells the compactor that the session was started anew without a checkpoint. */
@@ -84,30 +105,70 @@ export class SessionCompactor<Note> {
     refused: boolean,
   ): Promise<CheckpointOutcome> {
     const usage: CallUsage[] = [];
-    const recent = session.recent(SessionCompactor.KEPT_CHARS);
+    const recent = session.recent(this.maxRecentChars);
     let request = this.request();
     let nudged = false;
+    let breved = false;
+    let disableTools = refused;
     let rung = refused ? 0 : -1;
+    let lastOverflowChars: number | undefined;
 
     for (;;) {
       const shrink = SessionCompactor.SHRINK_STEPS[rung];
-      const summary = await session.summarize(request, signal, shrink === undefined ? {} : { shrink });
+
+      const summary = await session.summarize(request, signal, {
+        ...(shrink === undefined ? {} : { shrink }),
+        ...(disableTools ? { disableTools: true } : {}),
+      });
 
       usage.push(summary.usage);
 
       if (!summary.ok) {
+        if (summary.calledTool === true && !disableTools) {
+          disableTools = true;
+          continue;
+        }
+
+        if (summary.cutOff === true && !breved) {
+          breved = true;
+          request = `${request}\n\n${SessionCompactor.BREVITY_NUDGE}`;
+          continue;
+        }
+
         if (summary.kind !== "context_overflow" || rung + 1 >= SessionCompactor.SHRINK_STEPS.length) {
           return { ok: false, kind: summary.kind, error: summary.error, usage };
         }
 
+        if (
+          shrink !== undefined &&
+          summary.sentChars !== undefined &&
+          lastOverflowChars !== undefined &&
+          summary.sentChars >= lastOverflowChars
+        ) {
+          return { ok: false, kind: summary.kind, error: summary.error, usage };
+        }
+
+        if (shrink !== undefined && summary.sentChars !== undefined) lastOverflowChars = summary.sentChars;
+
         rung++;
+        disableTools = true;
         continue;
       }
 
       if (this.filled(summary.summary)) {
         this.checkpointed = true;
 
-        return { ok: true, checkpoint: this.text(summary.summary, recent), shrink, usage };
+        const body =
+          summary.cutOff === true ? `${summary.summary}\n\n${SessionCompactor.CUT_OFF_NOTE}` : summary.summary;
+
+        return { ok: true, checkpoint: this.text(body, recent), shrink, usage };
+      }
+
+      if (summary.cutOff === true && !breved) {
+        breved = true;
+        nudged = true;
+        request = `${request}\n\n${SessionCompactor.NUDGE}\n${SessionCompactor.BREVITY_NUDGE}`;
+        continue;
       }
 
       if (nudged) return { ok: false, kind: "model_error", error: SessionCompactor.NO_HEADINGS, usage };

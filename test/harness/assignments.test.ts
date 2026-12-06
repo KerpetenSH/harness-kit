@@ -329,7 +329,7 @@ describe("compaction", () => {
     const summaryCall = mock.calls[2];
     const request = userTexts(summaryCall).at(-1);
 
-    expect(summaryCall?.toolChoice).toEqual({ type: "none" });
+    expect(summaryCall?.toolChoice).toEqual({ type: "auto" });
     expect(request).toStartWith("This session is close to the size limit of its context. ");
     expect(request).toContain(SessionCompactor.DEFAULT.instructions);
     expect(request).toEndWith("Your notebook is kept as it is, so do not repeat what is in it.");
@@ -639,7 +639,11 @@ describe("compaction", () => {
     expect(empty.lines.filter((line) => line.message === "compaction failed").length).toBe(1);
 
     const cut = await assigned(
-      [[{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }], { text: "## Done\nRead a", finish: "length" }],
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "", finish: "length" },
+        { text: "", finish: "length" },
+      ],
       { contextWindow: 1000 },
     );
 
@@ -647,6 +651,109 @@ describe("compaction", () => {
       partialReason: "model_error",
       error: "the session could not be compacted: the summary was cut off at the output limit",
     });
+
+    const partialCut = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a", finish: "length" },
+        { text: "done" },
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(partialCut.result).toMatchObject({ partialReason: undefined, compactions: 1 });
+    expect(userTexts(partialCut.mock.calls[2]).join("\n")).toContain("[summary cut off at output limit]");
+  });
+
+  test("if unshrunk summary calls a tool, compaction falls back to toolChoice none and succeeds", async () => {
+    const { result, mock } = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { toolCalls: [read("b.ts")] },
+        { text: "## Done\nRead a." },
+        { text: "done" },
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(mock.calls[1]?.toolChoice).toEqual({ type: "auto" });
+    expect(mock.calls[2]?.toolChoice).toEqual({ type: "none" });
+    expect(result).toMatchObject({ partialReason: undefined, compactions: 1 });
+  });
+
+  test("SessionCompactor.keptChars scales with small windows and caps at KEPT_CHARS", () => {
+    expect(SessionCompactor.keptChars(undefined)).toBe(30_000);
+    expect(SessionCompactor.keptChars(16_000)).toBe(Math.floor(13_600 * 0.15 * 3));
+    expect(SessionCompactor.keptChars(32_000)).toBe(Math.floor(16_000 * 0.15 * 3));
+    expect(SessionCompactor.keptChars(64_000)).toBe(Math.floor(48_000 * 0.15 * 3));
+    expect(SessionCompactor.keptChars(200_000)).toBe(30_000);
+  });
+
+  test("post-compaction session above ceiling still finishes cleanly when the step ends the run or starts a fresh assignment", async () => {
+    const finished = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a." },
+        [{ toolCalls: [note("a", 1)] }, { input: 900, output: 10 }],
+      ],
+      { assignments: [{ text: "part 1", key: "a" }], contextWindow: 1000 },
+    );
+
+    expect(finished.result).toMatchObject({ value: [{ n: 1 }], partialReason: undefined, compactions: 1 });
+
+    const movedToFresh = await assigned(
+      [
+        [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a." },
+        [{ toolCalls: [note("a", 1)] }, { input: 900, output: 10 }],
+        [{ toolCalls: [note("b", 2)] }, { input: 200, output: 5 }],
+      ],
+      {
+        assignments: [
+          { text: "part 1", key: "a" },
+          { text: "part 2", key: "b", fresh: true },
+        ],
+        contextWindow: 1000,
+      },
+    );
+
+    expect(movedToFresh.result).toMatchObject({
+      value: [{ n: 1 }, { n: 2 }],
+      partialReason: undefined,
+      compactions: 1,
+    });
+  });
+
+  test("ContextGauge clears unseen tool output on missing counts and ignores zero/zero usage", () => {
+    const gauge = new ContextGauge(1000);
+
+    gauge.measure({ inputTokens: 500, outputTokens: 10, cacheReadTokens: undefined, cacheWriteTokens: undefined });
+    gauge.add(900);
+
+    expect(
+      gauge.measure({
+        inputTokens: undefined,
+        outputTokens: undefined,
+        cacheReadTokens: undefined,
+        cacheWriteTokens: undefined,
+      }),
+    ).toBe(false);
+
+    expect(gauge.held).toBe(510);
+
+    gauge.add(900);
+
+    expect(
+      gauge.measure({ inputTokens: 0, outputTokens: 0, cacheReadTokens: undefined, cacheWriteTokens: undefined }),
+    ).toBe(false);
+
+    expect(gauge.held).toBe(510);
+
+    expect(
+      gauge.measure({ inputTokens: 600, outputTokens: 20, cacheReadTokens: undefined, cacheWriteTokens: undefined }),
+    ).toBe(true);
+
+    expect(gauge.held).toBe(620);
   });
 
   test("a session under the limit is never compacted, and a context window that is no positive whole number is refused", async () => {
@@ -843,16 +950,82 @@ describe("a request the provider refuses as too long", () => {
 
     const lost = await assigned(
       [
+        { toolCalls: [read("a".repeat(1_200))] },
+        { toolCalls: [read("b".repeat(1_200))] },
+        { toolCalls: [read("c".repeat(1_200))] },
+        { toolCalls: [read("d".repeat(1_200))] },
+        [{ toolCalls: [read("e".repeat(1_200))] }, { input: 900, output: 10 }],
+        ...Array.from({ length: 5 }, () => ({ error: TOO_LONG() })),
+      ],
+      { contextWindow: 1000 },
+    );
+
+    expect(lost.mock.calls.length).toBe(10);
+    expect(lost.result).toMatchObject({ partialReason: "model_error", compactions: 0 });
+    expect(lost.result.error).toContain("the session could not be compacted: ");
+    expect(lost.result.error).toContain("prompt is too long");
+
+    const unshrinkable = await assigned(
+      [
         [{ toolCalls: [read("a.ts")] }, { input: 900, output: 10 }],
         ...Array.from({ length: 5 }, () => ({ error: TOO_LONG() })),
       ],
       { contextWindow: 1000 },
     );
 
-    expect(lost.mock.calls.length).toBe(6);
-    expect(lost.result).toMatchObject({ partialReason: "model_error", compactions: 0 });
-    expect(lost.result.error).toContain("the session could not be compacted: ");
-    expect(lost.result.error).toContain("prompt is too long");
+    expect(unshrinkable.mock.calls.length).toBe(4);
+    expect(unshrinkable.result).toMatchObject({ partialReason: "model_error", compactions: 0 });
+  });
+
+  test("recovered context_overflow does not pollute unknownCounts or warn about missing counts", async () => {
+    const { result, lines } = await assigned(
+      [
+        { toolCalls: [read("a.ts")] },
+        { error: TOO_LONG() },
+        [{ text: "## Done\nRead a.ts." }, { input: 200, output: 20 }],
+        [{ text: "done" }, { input: 220, output: 10 }],
+      ],
+      {},
+    );
+
+    expect(result).toMatchObject({ partialReason: undefined, compactions: 1 });
+    expect(result.totals.unknownCounts).toBe(0);
+    expect(lines.some((line) => line.message === "model step without token counts")).toBe(false);
+  });
+
+  test("an answered or compactDue step stops without burning a tool_call_budget grace step, while unfinished cut still gets one after compaction", async () => {
+    const answered = await assigned(
+      [
+        [{ toolCalls: [read("a.ts"), read("b.ts"), note("a", 1)] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a." },
+      ],
+      { assignments: [{ text: "part 1", key: "a" }], contextWindow: 1000, limits: { maxToolCalls: 1 } },
+    );
+
+    expect(answered.result).toMatchObject({ value: [{ n: 1 }], partialReason: "tool_call_budget", compactions: 0 });
+    expect(answered.mock.calls.length).toBe(1);
+
+    const cutCompact = await assigned(
+      [
+        [{ toolCalls: [read("a.ts"), read("b.ts")] }, { input: 900, output: 10 }],
+        { text: "## Done\nRead a." },
+        { toolCalls: [note("a", 1)] },
+      ],
+      { assignments: [{ text: "part 1", key: "a" }], contextWindow: 1000, limits: { maxToolCalls: 1 } },
+    );
+
+    expect(cutCompact.result).toMatchObject({ value: [{ n: 1 }], partialReason: "tool_call_budget", compactions: 1 });
+    expect(cutCompact.mock.calls.length).toBe(3);
+  });
+
+  test("when an assignment declares a key, writing a different key is refused while list_notes stays allowed", async () => {
+    const { result, mock } = await assigned(
+      [{ toolCalls: [note("verdict", 1), { name: Notebook.LIST, input: {} }] }, { toolCalls: [note("finding-1", 1)] }],
+      { assignments: [{ text: "label this", key: "finding-1", fresh: true }] },
+    );
+
+    expect(result.value).toEqual([{ n: 1 }]);
+    expect(promptText(mock.calls[1])).toContain('must use the key \\"finding-1\\"');
   });
 });
 

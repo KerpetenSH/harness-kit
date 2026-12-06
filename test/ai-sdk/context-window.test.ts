@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  AiSdkAdapter,
   AnthropicAdapter,
   type ModelSettings,
   OpenAiAdapter,
@@ -120,5 +121,14 @@ describe("the context window a provider reports", () => {
     await expect(
       new AnthropicAdapter().contextWindow(settings("anthropic", "claude-large", "anthropic"), AbortSignal.abort()),
     ).rejects.toThrow();
+  });
+
+  test("AiSdkAdapter.fromSettings exposes contextWindow via its underlying provider adapter", async () => {
+    const client = AiSdkAdapter.fromSettings({
+      ...settings("anthropic", "claude-large", "anthropic/"),
+      maxOutputTokens: 1024,
+    });
+
+    expect(await client.contextWindow(signal())).toBe(1_000_000);
   });
 });
