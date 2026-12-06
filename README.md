@@ -48,6 +48,32 @@ A workflow opens a run. The run has a permission grant, the workflow's input as 
 
 To run one harness over many jobs, a flow step builds a `HarnessPool` with `new`: at most `parallel` jobs at a time, one shared deadline, a result for every job in the order of the jobs, and the usage of all of them summed. A job that fails or starts too late gets an error result of its own and the others go on; a run component that cannot be built stops the pool.
 
+To have one session do a long piece of work instead, a run with a notebook takes `assignments` and a `contextWindow` in its options:
+
+```ts
+const notes = new Notebook({ entry: findingSchema, holds: "one finding" });
+
+const run = await harness.runWithNotes(
+  request,
+  { ...options, assignments: [{ text: partOne }, { text: partTwo }], contextWindow: 200_000 },
+  notes,
+);
+
+run.assignments[1]?.keys.map((key) => notes.get(key));
+```
+
+The first assignment is sent with the context, and each later one when the model ended the one before. An assignment with `fresh: true` starts from the start of the session instead: the work before it is dropped without a summary, and the model sees the context, the assignment's `background` and its `text`.
+
+Before a request that would not leave 15% of the context window free, the model writes a summary of its work, and the session goes on with the context, the open assignment and a checkpoint: the summary, and the last steps of the session as plain text. The harness says what the summary must keep with a `compaction` in the options, its instructions and the headings the summary is checked by; left out, the kit's own are used. A request the provider refuses as too long is answered the same way, with or without a `contextWindow`. The notebook is not part of the session, so its notes outlive every compaction.
+
+A provider adapter of the `ai-sdk` entry point asks the provider for that size:
+
+```ts
+const contextWindow = await AiSdkAdapter.ADAPTERS.anthropic.contextWindow(settings, AbortSignal.timeout(30_000));
+```
+
+Anthropic's Models API and OpenRouter's model list say it. The OpenAI API has no such number, so its adapter gives `undefined` without a request, as does a model the answer does not hold; a request that fails throws.
+
 The doc comments in the source are the reference.
 
 ## An example

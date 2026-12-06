@@ -39,3 +39,10 @@ export function briefInput(input: unknown, max: number): string {
 
   return cut(pairs.join(" "), max);
 }
+
+/** The size of a value as a model is sent it: the text itself, or its JSON. */
+export function sentChars(value: unknown): number {
+  if (typeof value === "string") return value.length;
+
+  return JSON.stringify(value)?.length ?? 0;
+}

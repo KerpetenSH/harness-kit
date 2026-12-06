@@ -4,6 +4,9 @@ import type {
   ClosingAnswer,
   FinalizeOutcome,
   LlmSession,
+  SessionMessage,
+  SummaryOptions,
+  SummaryOutcome,
   ToolPhaseHooks,
   ToolPhaseOutcome,
 } from "../../src/index.ts";
@@ -29,6 +32,28 @@ export class RecordingSession implements LlmSession {
       },
       signal,
     );
+  }
+
+  public send(message: string, stable?: boolean): void {
+    this.inner.send?.(message, stable);
+  }
+
+  public restart(messages: readonly SessionMessage[]): void {
+    this.inner.restart?.(messages);
+  }
+
+  public recent(maxChars: number): string {
+    return this.inner.recent?.(maxChars) ?? "";
+  }
+
+  public async summarize(request: string, signal: AbortSignal, options?: SummaryOptions): Promise<SummaryOutcome> {
+    if (this.inner.summarize === undefined) throw new Error("the wrapped session has no summarize");
+
+    const outcome = await this.inner.summarize(request, signal, options);
+
+    this.usage.push(outcome.usage);
+
+    return outcome;
   }
 
   public closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined> {

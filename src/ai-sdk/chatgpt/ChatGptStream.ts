@@ -47,10 +47,51 @@ export class ChatGptStream {
     return typeof reason === "string" ? reason.replace(/[^A-Za-z0-9_.-]/gu, "?").slice(0, 64) : "no reason given";
   }
 
+  private static errorDetail(value: unknown): string | undefined {
+    if (typeof value !== "object" || value === null) return undefined;
+
+    const record = value as Record<string, unknown>;
+    const nested = ChatGptStream.nestedError(record);
+
+    const code =
+      typeof nested?.code === "string" ? nested.code : typeof record.code === "string" ? record.code : undefined;
+
+    const message =
+      typeof nested?.message === "string"
+        ? nested.message
+        : typeof record.message === "string"
+          ? record.message
+          : undefined;
+
+    const parts = [code, message].filter((part): part is string => part !== undefined && part !== "");
+
+    return parts.length > 0 ? parts.join(": ").slice(0, 300) : undefined;
+  }
+
+  private static nestedError(record: Record<string, unknown>): Record<string, unknown> | undefined {
+    if (typeof record.error === "object" && record.error !== null) return record.error as Record<string, unknown>;
+
+    if (typeof record.response === "object" && record.response !== null) {
+      const response = record.response as Record<string, unknown>;
+
+      if (typeof response.error === "object" && response.error !== null)
+        return response.error as Record<string, unknown>;
+    }
+
+    return undefined;
+  }
+
   private static asError(error: unknown): Error {
     if (error instanceof Error) return error;
 
-    return new Error(`the ChatGPT response stream failed (${ChatGptStream.rawType(error) ?? "unknown event"})`);
+    const detail = ChatGptStream.errorDetail(error);
+    const kind = ChatGptStream.rawType(error) ?? "unknown event";
+
+    return new Error(
+      detail === undefined
+        ? `the ChatGPT response stream failed (${kind})`
+        : `the ChatGPT response stream failed (${kind}): ${detail}`,
+    );
   }
 
   private async read(result: StreamResult): Promise<GenerateResult> {

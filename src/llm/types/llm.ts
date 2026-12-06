@@ -23,12 +23,19 @@ export interface CallUsage {
 
 export type LlmFailureKind = "model_error" | "aborted" | "invalid_output";
 
+/**
+ * Why a tool phase or a summary call gave nothing. `context_overflow` is a `model_error` of one cause: the provider
+ * refused the request as too long for the model's context window, so a shorter request can still be answered.
+ */
+export type SessionFailureKind = Exclude<LlmFailureKind, "invalid_output"> | "context_overflow";
+
 export interface ToolPhaseHooks {
   readonly runTool: (call: LlmToolCall) => Promise<LlmToolResult>;
   readonly onRefusedCall: (call: LlmToolCall, error: string) => void;
   readonly onCutOffCall: (call: LlmToolCall) => void;
   readonly shouldStop: () => boolean;
   readonly onUsage: (usage: CallUsage) => void;
+  readonly onStepError?: (usage: CallUsage) => void;
 }
 
 /**
@@ -39,7 +46,7 @@ export type ToolPhaseOutcome =
   | { readonly ok: true; readonly steps: number; readonly cutOff?: boolean }
   | {
       readonly ok: false;
-      readonly kind: Exclude<LlmFailureKind, "invalid_output">;
+      readonly kind: SessionFailureKind;
       readonly error: string;
       readonly steps: number;
     };
@@ -48,7 +55,7 @@ export type FinalizeOutcome<T> =
   | { readonly ok: true; readonly value: T; readonly usage: readonly CallUsage[] }
   | {
       readonly ok: false;
-      readonly kind: LlmFailureKind;
+      readonly kind: LlmFailureKind | "context_overflow";
       readonly error: string;
       readonly usage: readonly CallUsage[];
     };
@@ -61,6 +68,41 @@ export type FinalizeOutcome<T> =
 export type ClosingAnswer<T> =
   | { readonly ok: true; readonly value: T; readonly usage: CallUsage }
   | { readonly ok: false; readonly error: string; readonly usage: CallUsage };
+
+/** The text the model wrote when `summarize` asked it, or why the call gave none. */
+export type SummaryOutcome =
+  | { readonly ok: true; readonly summary: string; readonly usage: CallUsage; readonly cutOff?: boolean }
+  | {
+      readonly ok: false;
+      readonly kind: SessionFailureKind;
+      readonly error: string;
+      readonly usage: CallUsage;
+      readonly calledTool?: boolean;
+      readonly cutOff?: boolean;
+      readonly sentChars?: number;
+    };
+
+/**
+ * One user message of a session. A `stable` message stays the same for many requests, such as the diff a session
+ * works on: the stable messages a session starts with, right after the context, are its stable start, and a session
+ * keeps a prompt cache mark at the end of it, so that a restart reads it from the cache.
+ */
+export interface SessionMessage {
+  readonly text: string;
+  readonly stable?: boolean;
+}
+
+export interface SummaryOptions {
+  /**
+   * A share of the session's size, above 0 and below 1. With it the messages after the stable start are not sent as
+   * they are: they go as one text message, a transcript that is shortened until the whole request is at most that
+   * share of the session. The oldest steps lose detail first: their tool results are cut, then left out, and then the
+   * steps themselves go; the newest step is never left out. For a request the provider refused as too long.
+   */
+  readonly shrink?: number;
+  /** Whether to forbid tool calls (`toolChoice: "none"`). Leave unset to keep the active tool prefix cached. */
+  readonly disableTools?: boolean;
+}
 
 export interface SessionInput {
   readonly instructions: string;
@@ -89,10 +131,37 @@ export interface LlmSession {
    * before the first model call.
    */
   closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined>;
+  /**
+   * Adds a user message to the end of the session. The next `runTools` sends it. A `stable` message that follows only
+   * the context and other stable messages becomes the end of the session's stable start. `send`, `summarize`,
+   * `restart` and `recent` are what a run with assignments or a context window needs: `HarnessBase` gives the model
+   * its next assignment with `send` and compacts the session with the other three. A session may leave the four out;
+   * `HarnessBase` then refuses such a run before the first model call, so a session that wraps another forwards them.
+   */
+  send?(message: string, stable?: boolean): void;
+  /**
+   * Asks the model for a text that answers `request`, with everything the session holds and without a tool call. The
+   * session itself stays as it was: neither the request nor the answer is added to it. A reply that ran into the
+   * output limit is a failure, and a request the provider refused as too long fails with `context_overflow`.
+   */
+  summarize?(request: string, signal: AbortSignal, options?: SummaryOptions): Promise<SummaryOutcome>;
+  /**
+   * Drops every message after the context and puts `messages` in their place, each as a user message. The
+   * instructions, the context and the tools stay. The stable messages `messages` begins with are the new stable
+   * start.
+   */
+  restart?(messages: readonly SessionMessage[]): void;
+  /**
+   * The newest steps of the session as plain text, at most `maxChars` characters: as many whole steps as fit, counted
+   * from the newest, and at least the newest one, with its tool results cut when it is longer. A step is a reply of
+   * the model and the results of the tools it called. An empty text when the session holds no step.
+   */
+  recent?(maxChars: number): string;
 }
 
 export interface LlmAdapter {
   readonly provider: string;
   readonly model: string;
   start(input: SessionInput): LlmSession;
+  contextWindow?(signal: AbortSignal): Promise<number | undefined>;
 }

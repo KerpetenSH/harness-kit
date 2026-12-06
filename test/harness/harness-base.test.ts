@@ -690,6 +690,8 @@ describe("notebook", () => {
       steps: 4,
       usage: expect.any(Array),
       totals: expect.objectContaining({ calls: 4 }),
+      assignments: [],
+      compactions: 0,
     });
 
     expect(notebook.keys()).toEqual(["first"]);
@@ -1060,5 +1062,53 @@ describe("budget", () => {
     ]) {
       expect(() => new Budget(bad, () => 0)).toThrow();
     }
+  });
+});
+
+describe("finalize compaction", () => {
+  test("compacts proactively before finalize when the last tool step filled the context window", async () => {
+    const mock = mockClient([
+      [{ toolCalls: [read("a.ts")] }, { input: 500, output: 10 }],
+      [{ text: "done" }, { input: 860, output: 10 }],
+      [{ text: "## Done\nRead a.ts." }, { input: 700, output: 20 }],
+      [{ text: '{"n":7}' }, { input: 200, output: 5 }],
+    ]);
+
+    const r = await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+      contextWindow: 1000,
+    });
+
+    expect(r).toMatchObject({ value: { n: 7 }, partialReason: undefined, compactions: 1 });
+    expect(mock.calls).toHaveLength(4);
+  });
+
+  test("recovers once when finalize returns context_overflow without polluting unknownCounts", async () => {
+    const overflow = Object.assign(new Error("prompt is too long"), { statusCode: 400 });
+
+    const mock = mockClient([
+      [{ toolCalls: [read("a.ts")] }, { input: 500, output: 10 }],
+      [{ text: "done" }, { input: 520, output: 10 }],
+      { error: overflow },
+      [{ text: "## Done\nRead a.ts." }, { input: 400, output: 20 }],
+      [{ text: '{"n":9}' }, { input: 200, output: 5 }],
+    ]);
+
+    const r = await new TestHarness().run("request", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+      contextWindow: 1000,
+    });
+
+    expect(r).toMatchObject({ value: { n: 9 }, partialReason: undefined, compactions: 1 });
+    expect(r.totals.unknownCounts).toBe(0);
+    expect(mock.calls).toHaveLength(5);
   });
 });

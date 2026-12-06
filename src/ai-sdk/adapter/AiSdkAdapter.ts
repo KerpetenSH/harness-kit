@@ -19,6 +19,7 @@ export class AiSdkAdapter implements LlmAdapter {
   public readonly provider: Provider;
   public readonly model: string;
   private readonly session: SessionOptions;
+  private readonly windowLookup: ((signal: AbortSignal) => Promise<number | undefined>) | undefined;
 
   public constructor(options: AiSdkAdapterOptions) {
     const { maxOutputTokens } = options;
@@ -29,6 +30,7 @@ export class AiSdkAdapter implements LlmAdapter {
 
     this.provider = options.provider;
     this.model = options.modelId;
+    this.windowLookup = options.contextWindow;
 
     this.session = {
       model: options.model,
@@ -58,6 +60,7 @@ export class AiSdkAdapter implements LlmAdapter {
       ...(settings.maxRetries === undefined ? {} : { maxRetries: settings.maxRetries }),
       identity: (sessionId) => adapter.sessionIdentity(sessionId, settings),
       formatOnEveryCall: adapter.formatOnEveryCall(settings),
+      contextWindow: (signal) => adapter.contextWindow(settings, signal),
     });
   }
 
@@ -65,6 +68,10 @@ export class AiSdkAdapter implements LlmAdapter {
     if (provider === "chatgpt") throw new Error("the chatgpt provider needs a ChatGptAdapter with a token source");
 
     return AiSdkAdapter.ADAPTERS[provider];
+  }
+
+  public contextWindow(signal: AbortSignal): Promise<number | undefined> {
+    return this.windowLookup === undefined ? Promise.resolve(undefined) : this.windowLookup(signal);
   }
 
   public start(input: SessionInput): LlmSession {

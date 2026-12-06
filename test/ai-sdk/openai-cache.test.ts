@@ -191,6 +191,32 @@ describe("openai prompt cache", () => {
     expect(final?.slice(0, second?.length)).toEqual(second as never);
   });
 
+  test("default endpoint, GPT-5.6 and later: multi-part send coalesces into one user item with part-level breakpoints", async () => {
+    answers.push(responsesText("done", 1536), responsesText('{"n":1}', 1792));
+
+    const session = client("gpt-6.2-sol").start(INPUT);
+
+    session.send?.("the diff", true);
+    session.send?.("part 1");
+
+    expect(await session.runTools(hooks([]), new AbortController().signal)).toMatchObject({ ok: true });
+    expect(seen).toHaveLength(1);
+
+    const body = seen[0]?.body ?? {};
+    const items = inputOf(body);
+
+    expect(items.map((item) => item.role)).toEqual(["developer", "user"]);
+
+    expect(items[1]).toEqual({
+      role: "user",
+      content: [
+        { type: "input_text", text: "user text", prompt_cache_breakpoint: BREAKPOINT },
+        { type: "input_text", text: "the diff", prompt_cache_breakpoint: BREAKPOINT },
+        { type: "input_text", text: "part 1", prompt_cache_breakpoint: BREAKPOINT },
+      ],
+    });
+  });
+
   test("default endpoint, an earlier model or a name that is no gpt- name: every request of a session carries the session's id as prompt_cache_key and no breakpoint", async () => {
     for (const model of KEY_MODELS) {
       seen.length = 0;

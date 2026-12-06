@@ -1,4 +1,4 @@
-import type { LanguageModel, StepResult, ToolSet } from "ai";
+import type { LanguageModel, ModelMessage, StepResult, ToolSet } from "ai";
 import type { LlmToolResult } from "../../../llm/types/llm.ts";
 import type {
   CacheMarker,
@@ -28,6 +28,8 @@ export interface AiSdkAdapterOptions {
    * adapter's `formatOnEveryCall`.
    */
   readonly formatOnEveryCall?: boolean;
+  /** Asks the underlying provider for the model's context window in tokens. */
+  readonly contextWindow?: (signal: AbortSignal) => Promise<number | undefined>;
 }
 
 export interface AiSdkSettings extends ModelSettings {
@@ -60,4 +62,18 @@ export interface ToolOutputOptions {
 export interface ClosingStep {
   readonly text: string;
   readonly step: StepResult<ToolSet>;
+}
+
+/**
+ * One user message or one step of a transcript. `renders` holds a step at three levels of detail: whole, with its
+ * tool results cut, and without them. A user message has the same text at every level.
+ */
+export interface TranscriptUnit {
+  readonly step: boolean;
+  readonly renders: readonly string[];
+}
+
+export interface SummaryPayload {
+  readonly messages: ModelMessage[];
+  readonly sentChars: number;
 }

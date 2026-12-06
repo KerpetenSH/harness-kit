@@ -1,8 +1,17 @@
 import { createOpenRouter, type OpenRouterProviderOptions } from "@openrouter/ai-sdk-provider";
 import { type LanguageModel, wrapLanguageModel } from "ai";
 import { ProviderAdapter } from "./ProviderAdapter.ts";
+import { modelFacts, tokenCount } from "./provider-utils.ts";
 import type { CallMessage, CallPrompt } from "./types/openrouter.ts";
-import type { CacheMarker, Effort, EffortOptions, ModelSettings, SessionIdentity } from "./types/provider.ts";
+import type {
+  CacheMarker,
+  Effort,
+  EffortOptions,
+  ModelSettings,
+  OpenRouterModelEntry,
+  OpenRouterModelListBody,
+  SessionIdentity,
+} from "./types/provider.ts";
 
 /**
  * OpenRouter's Chat Completions API, which sends one model to one of several upstream providers.
@@ -40,6 +49,29 @@ export class OpenRouterAdapter extends ProviderAdapter {
     if (effort === "max") throw new Error("OpenRouter has no `max` effort; the highest is `xhigh`");
 
     return { openrouter: { reasoning: { effort } } satisfies OpenRouterProviderOptions };
+  }
+
+  /**
+   * Asks for the model list and reads the `context_length` of the entry with the model's name. A name the list does
+   * not hold, such as one with a routing suffix, gives `undefined`.
+   */
+  public override async contextWindow(settings: ModelSettings, signal: AbortSignal): Promise<number | undefined> {
+    const base = (settings.baseUrl ?? this.defaultBaseUrl).replace(/\/+$/, "");
+
+    const body = (await modelFacts(
+      `${base}/models`,
+      { authorization: `Bearer ${settings.apiKey}` },
+      signal,
+      "the request for the model list",
+    )) as OpenRouterModelListBody | null;
+
+    if (!Array.isArray(body?.data)) throw new Error("the model list has no data array");
+
+    const entry = body.data.find((model: OpenRouterModelEntry | null) => model?.id === settings.model) as
+      | OpenRouterModelEntry
+      | undefined;
+
+    return tokenCount(entry?.context_length);
   }
 
   protected override create(settings: ModelSettings, baseURL: string): Exclude<LanguageModel, string> {

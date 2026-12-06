@@ -1,7 +1,8 @@
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { type LanguageModel, wrapLanguageModel } from "ai";
 import { ProviderAdapter } from "./ProviderAdapter.ts";
-import type { CacheMarker, Effort, EffortOptions, ModelSettings } from "./types/provider.ts";
+import { modelFacts, tokenCount } from "./provider-utils.ts";
+import type { AnthropicModelBody, CacheMarker, Effort, EffortOptions, ModelSettings } from "./types/provider.ts";
 
 /**
  * The Anthropic Messages API. The API needs an output token limit on every request: when the caller gives none, the
@@ -10,6 +11,8 @@ import type { CacheMarker, Effort, EffortOptions, ModelSettings } from "./types/
  * request the SDK had to guess the limit for ends as an error.
  */
 export class AnthropicAdapter extends ProviderAdapter {
+  private static readonly API_VERSION = "2023-06-01";
+
   public override readonly provider = "anthropic";
   public override readonly keyEnv = "ANTHROPIC_API_KEY";
 
@@ -27,6 +30,20 @@ export class AnthropicAdapter extends ProviderAdapter {
 
   public override effortOptions(effort: Effort): EffortOptions {
     return { anthropic: { effort } satisfies AnthropicLanguageModelOptions };
+  }
+
+  /** Asks the Models API for the model: its `max_input_tokens` is the size of the context window. */
+  public override async contextWindow(settings: ModelSettings, signal: AbortSignal): Promise<number | undefined> {
+    const base = AnthropicAdapter.withoutEndSlash(settings.baseUrl ?? this.defaultBaseUrl);
+
+    const body = (await modelFacts(
+      `${base}/models/${encodeURIComponent(settings.model)}`,
+      { "x-api-key": settings.apiKey, "anthropic-version": AnthropicAdapter.API_VERSION },
+      signal,
+      `the request for the model ${settings.model}`,
+    )) as AnthropicModelBody | null;
+
+    return tokenCount(body?.max_input_tokens);
   }
 
   public override languageModel(settings: ModelSettings): Exclude<LanguageModel, string> {
