@@ -1,5 +1,6 @@
 import type { CommandSpec } from "../../cli/types/cli.ts";
 import type { WorkflowEnd } from "../WorkflowEnd.ts";
+import type { FlowSpec } from "./flow.ts";
 
 export interface FlowStepSpec {
   readonly name: string;
@@ -13,9 +14,12 @@ export interface WorkflowSpec<Parts extends readonly PartClass[] = readonly Part
   readonly description: string;
   /** The flow steps in run order. A workflow class may be listed too; its result joins the state. */
   readonly steps: Parts;
+  readonly flow?: undefined;
   /** Makes the workflow a command a CLI can list; a workflow without it is internal. */
   readonly command?: CommandSpec;
 }
+
+export type AnyWorkflowSpec = WorkflowSpec | FlowSpec;
 
 /** What a workflow runs: a `FlowStepBase` or a `WorkflowBase`, seen from outside. */
 export interface WorkflowPart {
@@ -29,6 +33,8 @@ export interface RunningPart {
   readonly name: string;
   execute(state: object): unknown;
 }
+
+export type PartRegistry = ReadonlyMap<PartClass, RunningPart>;
 
 export type PartInstance<Part> = Part extends new () => infer Instance ? Instance : never;
 
