@@ -12,29 +12,30 @@ import { RunScope } from "../run/RunScope.ts";
 import type { RunClass } from "../run/types/run.ts";
 import { HarnessWiring } from "../wiring/HarnessWiring.ts";
 import type { OptionalGap } from "../wiring/types/wiring.ts";
-import type { RunningPart, WorkflowSpec } from "./types/workflow.ts";
+import { FlowRunner } from "./FlowRunner.ts";
+import type { AnyWorkflowSpec, PartClass, PartRegistry, RunningPart } from "./types/workflow.ts";
 import { workflowSpec } from "./Workflow.decorator.ts";
-import { WorkflowEnd } from "./WorkflowEnd.ts";
+import { notPlainObject, stepsToNodes } from "./workflow-utils.ts";
 
 /**
- * A linear chain of flow steps over one shared state, a container singleton. `run` starts with the input, adds each
- * flow step's fields to the state in turn and builds the result with `finish`; a flow step that returns `this.end(result)`
- * ends the run with that result. A workflow is itself a flow step: listed in another workflow, it runs to its own result
- * and the fields of that result join the outer state, while its inner state stays hidden. Its flow steps are given once
- * with `bind`, by the kit's `WorkflowRegistry` when the container starts.
+ * A workflow of flow steps over one shared state, a container singleton. `run` starts with the input, executes its
+ * declared `steps` or `flow` graph, and builds the result with `finish`; a flow step that returns `this.end(result)`
+ * or a branch ending with `.end(...)` ends the run with that result. A workflow is itself a flow step: used in another
+ * workflow, it runs to its own result and the fields of that result join the outer state, while its inner state stays
+ * hidden. Its flow steps are given once with `bind`, by the kit's `WorkflowRegistry` when the container starts.
  *
  * The state is a plain record: it keeps the own fields of the input and of what each flow step returns, and no getter
  * or method of a class. So the input and what a flow step returns are plain objects, written with `{}` or made without
  * a prototype. `run` throws on any other input, an instance of a class or an array, before anything of the run starts
- * and without asking `rescue`. A flow step that returns one, or a listed workflow whose result is one, ends the
- * workflow with an error, which `rescue` gets as any error of a flow step.
+ * and without asking `rescue`. A flow step that returns one, or a nested workflow whose result is one without `{ as }`,
+ * ends the workflow with an error, which `rescue` gets as any error of a flow step.
  *
  * `run` opens a run when none is open: its grant is that of the permission group `group` names, every permission when
  * it names none, and the container builds its run components.
- * Inside an open run, as a flow step of another workflow or called from a flow step, it joins that run. Either way the run's
- * grant is checked first against the harnesses the workflow reaches, and only those: a grant that misses a permission
- * one of them cannot run without ends the workflow with a `PermissionGroupError`, before anything of the run is
- * built. Then `admit` runs, the input joins the run's values, and the run builds the run components marked with
+ * Inside an open run, as a flow step of another workflow or called from a flow step, it joins that run. Either way the
+ * run's grant is checked first against the harnesses the workflow reaches, and only those: a grant that misses a
+ * permission one of them cannot run without ends the workflow with a `PermissionGroupError`, before anything of the run
+ * is built. Then `admit` runs, the input joins the run's values, and the run builds the run components marked with
  * `@OnFlowStart` that the workflow reaches and runs their hooks, before the first flow step. A hook that throws ends the
  * workflow with its error. Before each flow step the run makes ready what the flow step takes with `@Use`.
  *
@@ -46,7 +47,7 @@ import { WorkflowEnd } from "./WorkflowEnd.ts";
  * internal: it runs only as a flow step of another workflow or called from one.
  */
 export abstract class WorkflowBase<Input extends object, State extends Input, Result> {
-  public readonly spec: WorkflowSpec;
+  public readonly spec: AnyWorkflowSpec;
   public readonly name: string;
 
   @Inject(ICoreServiceNames.CONTAINER)
@@ -55,7 +56,7 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
   @Inject(KitNames.PERMISSION_GROUPS)
   private readonly permissionGroups!: KitInstances[KitNames.PERMISSION_GROUPS];
 
-  private parts: readonly RunningPart[] | undefined;
+  private parts: PartRegistry | undefined;
 
   private program: string | undefined;
 
@@ -65,17 +66,6 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
     this.name = this.spec.name;
   }
 
-  /** What `value` is when it is no plain object, for an error text; `undefined` for a plain object. */
-  private static notPlain(value: object): string | undefined {
-    const prototype = Object.getPrototypeOf(value) as object | null;
-
-    if (prototype === null || prototype === Object.prototype) return undefined;
-
-    const name = typeof prototype.constructor === "function" ? prototype.constructor.name : "";
-
-    return name === "" ? "an object with a prototype of its own" : `an instance of ${name}`;
-  }
-
   /** The command that is running this workflow; read outside a command, it throws. */
   protected get command(): CommandCall {
     return CommandCall.current(`the workflow ${this.name}`);
@@ -83,10 +73,27 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
 
   protected abstract finish(state: State): Result | Promise<Result>;
 
-  public bind(parts: readonly RunningPart[]): void {
+  public bind(parts: PartRegistry | readonly RunningPart[]): void {
     if (this.parts !== undefined) throw new Error(`the workflow ${this.name} already has its flow steps`);
 
-    this.parts = parts;
+    if (!Array.isArray(parts)) {
+      this.parts = parts as PartRegistry;
+
+      return;
+    }
+
+    const items = parts as readonly RunningPart[];
+    const declared = this.spec.steps ?? [];
+    const registry = new Map<PartClass, RunningPart>();
+
+    for (let index = 0; index < declared.length; index++) {
+      const part = declared[index];
+      const running = items[index];
+
+      if (part !== undefined && running !== undefined) registry.set(part, running);
+    }
+
+    this.parts = registry;
   }
 
   /**
@@ -126,7 +133,7 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
       );
     }
 
-    const given = WorkflowBase.notPlain(input);
+    const given = notPlainObject(input);
 
     if (given !== undefined) {
       throw new Error(
@@ -182,15 +189,16 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
 
   /**
    * Turns an error that ends the workflow into its result: one of `grant`, of the check of the run's grant, of
-   * `admit`, of the run's flow start, of a flow step or of `finish`. `state` is the state when the error came: the input and what the flow steps before added. It throws the
-   * error by default. A run whose build failed stays failed, so a workflow around this one still ends with that error.
+   * `admit`, of the run's flow start, of a flow step or of `finish`. `state` is the state when the error came: the input
+   * and what the flow steps before added. It throws the error by default. A run whose build failed stays failed, so a
+   * workflow around this one still ends with that error.
    */
   protected rescue(error: unknown, _state: NoInfer<Input & Partial<State>>): Result | Promise<Result> {
     throw error;
   }
 
-  private async chain(parts: readonly RunningPart[], input: Input, run: Run): Promise<Result> {
-    let state: object = input;
+  private async chain(parts: PartRegistry, input: Input, run: Run): Promise<Result> {
+    const runner = new FlowRunner(this.name, parts, run, input);
 
     try {
       const plan = FlowPlan.of(this.container);
@@ -201,37 +209,11 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
 
       await run.startFlow(plan.reached(workflow, run));
 
-      for (const part of parts) {
-        await run.prepare(part);
+      const nodes = this.spec.flow !== undefined ? this.spec.flow.nodes : stepsToNodes(this.spec.steps);
 
-        let output: unknown;
-
-        try {
-          output = await part.execute(state);
-        } catch (error) {
-          run.throwFailure();
-
-          throw error;
-        }
-
-        run.throwFailure();
-
-        if (output instanceof WorkflowEnd) return output.result as Result;
-
-        const returned = typeof output === "object" && output !== null ? WorkflowBase.notPlain(output) : undefined;
-
-        if (returned !== undefined) {
-          throw new Error(
-            `the flow step ${part.name} of the workflow ${this.name} returned ${returned}, not a plain object; the state is a plain record and keeps no getter or method of a class, so return a plain object`,
-          );
-        }
-
-        state = { ...state, ...(output as object) };
-      }
-
-      return await this.finish(state as State);
+      return await runner.execute(nodes, (state) => this.finish(state as State));
     } catch (error) {
-      return this.rescue(error, state as Input & Partial<State>);
+      return this.rescue(error, runner.state as Input & Partial<State>);
     }
   }
 }
