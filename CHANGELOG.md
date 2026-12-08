@@ -1,5 +1,11 @@
 # @kerpetensh/harness-kit
 
+## 0.9.0
+
+### Minor Changes
+
+- 9eb7632: Add modular, typesafe branching workflows (`flow`, `fragment`, `condition`, `selector`, `FlowBuilder`, `FlowWorkflowBase`, `FlowTree`, `FlowRunner`) with full support for conditional branches, exhaustive `match`/`choose`, parallel fan-out, bounded `loop` and `forEach`, `try`/`retry`, `derive`, `use` fragments, and compile-time checks alongside existing `steps` workflows.
+
 ## 0.8.0
 
 ### Minor Changes
