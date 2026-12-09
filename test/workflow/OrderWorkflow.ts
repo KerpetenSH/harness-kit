@@ -11,7 +11,7 @@ import type { OrderInput, OrderResult } from "./types/workflow.ts";
   steps: [ItemsStep, PriceStep, DiscountStep, TotalStep],
 })
 export class OrderWorkflow extends WorkflowBase<OrderInput, After<typeof TotalStep>, OrderResult> {
-  protected finish(state: After<typeof TotalStep>): OrderResult {
+  protected override finish(state: After<typeof TotalStep>): OrderResult {
     return { total: state.total, note: state.discount === undefined ? "full price" : state.discount.reason };
   }
 }

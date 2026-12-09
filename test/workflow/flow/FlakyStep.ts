@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase, Use } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../../src/index.ts";
 import type { TryRetryInput } from "../types/flow.ts";
 import { FlowCounter } from "./FlowCounter.ts";
 
-@FlowStep({ name: "flaky", description: "Fails a configured number of times before succeeding." })
-export class FlakyStep extends FlowStepBase {
+@Service()
+export class FlakyStep {
   @Use(FlowCounter)
   private readonly counter!: FlowCounter;
 

@@ -13,7 +13,7 @@ export class WaveCommand extends WorkflowBase<WaveInput, After<typeof WaveStep>,
     return { action: args.action ?? "" };
   }
 
-  protected finish(): number {
+  protected override finish(): number {
     return ExitCode.OK;
   }
 }

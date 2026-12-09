@@ -134,7 +134,6 @@ describe("@Use", () => {
   test("one abstract capability serves its implementations and a test double through the same field", async () => {
     expect(capabilitySpec(LocalSkills)).toMatchObject({ name: "local-skills", permission: "skills:read" });
     expect(capabilitySpec(FakeSkills)).toMatchObject({ name: "skills", permission: "skills:read" });
-    expect(new FakeSkills().capabilityName).toBe("skills");
 
     for (const [make, expected] of [
       [() => new LocalSkills(), ["local"]],

@@ -8,6 +8,7 @@ import type { PermissionGrant } from "../permission/types/permission.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
 import type { DeclaredGroups, OptionalGap, PermissionNeed } from "./types/wiring.ts";
 import { WiringError } from "./WiringError.ts";
+import { harnessPermissions } from "./wiring-utils.ts";
 
 /**
  * Checks harnesses, their tools, the capabilities those tools use and the permission groups against each other: once
@@ -43,7 +44,7 @@ export class HarnessWiring {
 
       names.add(spec.name);
 
-      for (const permission of spec.permissions) listed.add(permission);
+      for (const permission of harnessPermissions(harness)) listed.add(permission);
 
       for (const problem of HarnessWiring.harnessProblems(spec)) problems.add(problem);
     }
@@ -95,9 +96,9 @@ export class HarnessWiring {
     ];
   }
 
-  /** The permissions the harness lists that the grant gives. */
+  /** The permissions the harness lists or derives that the grant gives. */
   public static given(harness: HarnessClass, grant: PermissionGrant): readonly string[] {
-    return harnessSpec(harness).permissions.filter((permission) => grants(grant, permission));
+    return harnessPermissions(harness).filter((permission) => grants(grant, permission));
   }
 
   /**
@@ -180,14 +181,14 @@ export class HarnessWiring {
 
         used.add(capability.permission);
 
-        if (!spec.permissions.includes(capability.permission))
+        if (spec.permissions !== undefined && !spec.permissions.includes(capability.permission))
           missing.push(
             `harness ${spec.name} does not list the permission ${capability.permission}, which its tool ${marked.name} needs`,
           );
       }
     }
 
-    const unused = spec.permissions
+    const unused = (spec.permissions ?? [])
       .filter((permission) => !used.has(permission))
       .map((permission) => `harness ${spec.name} lists the permission ${permission}, which none of its tools uses`);
 

@@ -1,5 +1,13 @@
+import type { RunKey } from "../../run/RunKey.ts";
 import type { RunClass } from "../../run/types/run.ts";
-import type { CapabilityBase } from "../CapabilityBase.ts";
+
+export interface CapabilityDeclaration {
+  readonly name?: string;
+  readonly description?: string;
+  readonly permission?: string;
+  /** `"run"` makes the capability a run component, built once per run; left out, it is a singleton of the program. */
+  readonly scope?: "run";
+}
 
 export interface CapabilitySpec {
   readonly name: string;
@@ -9,13 +17,16 @@ export interface CapabilitySpec {
   readonly scope?: "run";
 }
 
-export type CapabilityClass<T extends CapabilityBase = CapabilityBase> = abstract new (...args: never[]) => T;
+export type CapabilityClass<T extends object = object> = abstract new (...args: never[]) => T;
+
+export type UseTarget = RunClass | RunKey<unknown>;
 
 /**
- * The options of `@Use`. A use is required unless `required` is `false`; an optional use of a tool reads `undefined`
- * when the run's permission group does not give it.
+ * The options of `@Use`. A use is required unless `optional` is `true` (or `required` is `false`); an optional use
+ * of a tool reads `undefined` when the run's permission group does not give it.
  */
 export interface UseOptions {
+  readonly optional?: boolean;
   readonly required?: boolean;
 }
 

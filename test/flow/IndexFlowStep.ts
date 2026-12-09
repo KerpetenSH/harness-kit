@@ -1,10 +1,11 @@
-import { FlowStep, FlowStepBase, Use } from "../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../src/index.ts";
 import { FlowIndex } from "./FlowIndex.ts";
 import { FlowLog } from "./FlowLog.ts";
 import type { FlowInput } from "./types/flow.ts";
 
-@FlowStep({ name: "flow", description: "Takes the flow index." })
-export class IndexFlowStep extends FlowStepBase {
+@Service()
+export class IndexFlowStep {
   @Use(FlowIndex)
   private readonly index!: FlowIndex;
 

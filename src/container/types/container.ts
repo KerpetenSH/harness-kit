@@ -10,20 +10,29 @@ export interface KitInstances {
   readonly [KitNames.PERMISSION_GROUPS]: PermissionGroupSet;
 }
 
+/** A compile-time typed replacement for a registered component class, created with `override(Class, fake)`. */
+export interface ComponentOverride {
+  readonly target: RunClass;
+  readonly instance: object;
+}
+
 /**
- * What a program gives the kit to build its container. `components` are the program's own classes; the kit adds its
- * own parts. `io` is where the CLI writes, the process's standard output and error when left out. `permissionGroups`
- * are the program's groups; left out, there is only the built-in group that gives every permission. `instances` are
- * the program's values the container cannot build, by the name they are injected under; `overrides` replace what is
- * registered under a name, as a test double does.
+ * What a program gives the kit to build its container. `entries` are root workflow or harness classes whose
+ * dependencies (`tools`, flow steps, `@Use`, `@Inject`) are discovered automatically. `components` lists additional
+ * classes explicitly. At least one of `entries` or `components` must be non-empty.
  */
 export interface HarnessApplicationOptions {
-  readonly components: readonly Class[];
+  readonly entries?: readonly Class[];
+  readonly components?: readonly Class[];
   readonly io?: Io;
   readonly permissionGroups?: PermissionGroupSet;
   readonly instances?: Readonly<Record<string, unknown>>;
-  readonly overrides?: Readonly<Record<string, object>>;
+  readonly overrides?: Readonly<Record<string, object>> | readonly ComponentOverride[];
   readonly logger?: IocLogger;
+}
+
+export interface DefineHolder {
+  define?: () => unknown;
 }
 
 /**

@@ -1,12 +1,7 @@
 import type { CommandSpec } from "../../cli/types/cli.ts";
+import type { StepContext } from "../StepContext.ts";
 import type { WorkflowEnd } from "../WorkflowEnd.ts";
-import type { FlowSpec } from "./flow.ts";
-
-export interface FlowStepSpec {
-  readonly name: string;
-  /** One plain sentence saying what the flow step does. */
-  readonly description: string;
-}
+import type { CompleteRunnableFlow, FlowSpec } from "./flow.ts";
 
 export interface WorkflowSpec<Parts extends readonly PartClass[] = readonly PartClass[]> {
   readonly name: string;
@@ -19,19 +14,44 @@ export interface WorkflowSpec<Parts extends readonly PartClass[] = readonly Part
   readonly command?: CommandSpec;
 }
 
-export type AnyWorkflowSpec = WorkflowSpec | FlowSpec;
+export interface WorkflowDeclaration<Parts extends readonly PartClass[] = readonly PartClass[]> {
+  readonly name?: string;
+  readonly description: string;
+  readonly steps: Parts;
+  readonly flow?: undefined;
+  readonly command?: CommandSpec;
+}
 
-/** What a workflow runs: a `FlowStepBase` or a `WorkflowBase`, seen from outside. */
-export interface WorkflowPart {
+export interface DefineWorkflowDeclaration {
+  readonly name?: string;
+  readonly description: string;
+  readonly steps?: undefined;
+  readonly flow?: undefined;
+  readonly command?: CommandSpec;
+}
+
+export interface DefineWorkflowSpec {
   readonly name: string;
-  execute(state: never): unknown;
+  readonly description: string;
+  readonly steps?: undefined;
+  readonly flow?: undefined;
+  readonly command?: CommandSpec;
+}
+
+export type AnyWorkflowSpec = WorkflowSpec | FlowSpec | DefineWorkflowSpec;
+
+export type AnyWorkflowDeclaration = WorkflowDeclaration | FlowSpec | DefineWorkflowDeclaration;
+
+/** What a workflow runs: a step service or a nested `WorkflowBase`, seen from outside. */
+export interface WorkflowPart {
+  execute(state: never, context: StepContext): unknown;
 }
 
 export type PartClass = new () => WorkflowPart;
 
 export interface RunningPart {
-  readonly name: string;
-  execute(state: object): unknown;
+  readonly name?: string;
+  execute(state: object, context: StepContext): unknown;
 }
 
 export type PartRegistry = ReadonlyMap<PartClass, RunningPart>;
@@ -39,10 +59,11 @@ export type PartRegistry = ReadonlyMap<PartClass, RunningPart>;
 export type PartInstance<Part> = Part extends new () => infer Instance ? Instance : never;
 
 export type PartOutput<Part> =
-  PartInstance<Part> extends { execute(state: never): infer Output } ? Awaited<Output> : never;
+  PartInstance<Part> extends { execute(state: never, context: StepContext): infer Output } ? Awaited<Output> : never;
 
 /** The state a flow step or a workflow takes: the parameter type of its `execute`. */
-export type NeedsOf<Part> = PartInstance<Part> extends { execute(state: infer State): unknown } ? State : never;
+export type NeedsOf<Part> =
+  PartInstance<Part> extends { execute(state: infer State, context: StepContext): unknown } ? State : never;
 
 /**
  * The fields a flow step adds: the return type of its `execute`, without an early end. A workflow adds its result.
@@ -54,8 +75,7 @@ export type AddsOf<Part> = Exclude<PartOutput<Part>, WorkflowEnd<unknown>>;
 export type EndOf<Part> = Extract<PartOutput<Part>, WorkflowEnd<unknown>>;
 
 /**
- * The state after a flow step ran: what it took plus what it added. A flow step in its own file names its place in the
- * chain with `execute(state: After<typeof PreviousStep>)`.
+ * The state after a flow step ran: what it took plus what it added.
  */
 export type After<Part> = NeedsOf<Part> & AddsOf<Part>;
 
@@ -118,3 +138,5 @@ export type Chain<Parts extends readonly unknown[], State, Final, Result> = Part
     : [State] extends [Final]
       ? unknown
       : NoStepAdds<Exclude<keyof Final, keyof State>>;
+
+export type FlowFactory = () => CompleteRunnableFlow;

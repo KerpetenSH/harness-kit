@@ -1,27 +1,37 @@
 import { defineComponent, Scope } from "@asenajs/ioc";
 import { KitKinds } from "../container/KitKinds.ts";
+import { kebabName } from "../harness-kit-utils.ts";
 import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import { isPermission } from "../permission/permission-utils.ts";
-import type { CapabilityClass, CapabilitySpec } from "./types/capability.ts";
+import type { CapabilityClass, CapabilityDeclaration, CapabilitySpec } from "./types/capability.ts";
 
 const SPECS = new ClassMetadata<CapabilitySpec>("Capability");
 
 /**
- * Marks a capability and registers it as a container component named `capability:<name>`. With `scope: "run"` it is
- * a run component: a run builds it once, for the tools, flow steps and run components that take it with `@Use`, and it
- * reads the values of its run with `@RunValue`. Without a scope it is a singleton of the program, and a class that takes
- * it with `@Use` gets that one instance in every run.
+ * Marks a capability and registers it as a container component named `capability:<name>`. When `name` is omitted, it
+ * is derived from the class name in kebab-case. With `scope: "run"` it is a run component: a run builds it once, for
+ * the tools, flow steps and run components that take it with `@Use`, and it reads the values of its run with
+ * `@Use(runKey)`. Without a scope it is a singleton of the program.
  */
-export function Capability(spec: CapabilitySpec) {
-  const { permission } = spec;
+export function Capability(declaration: CapabilityDeclaration = {}) {
+  const { permission } = declaration;
 
   if (permission !== undefined && !isPermission(permission)) {
     throw new Error(
-      `capability ${spec.name} declares the permission ${JSON.stringify(permission)}; a permission is lowercase words joined by colons, like repo:read`,
+      `capability ${declaration.name ?? "(unnamed)"} declares the permission ${JSON.stringify(permission)}; a permission is lowercase words joined by colons, like repo:read`,
     );
   }
 
   return (target: CapabilityClass): void => {
+    const resolvedName = declaration.name ?? kebabName(target.name);
+
+    const spec: CapabilitySpec = {
+      name: resolvedName,
+      description: declaration.description ?? "",
+      ...(permission === undefined ? {} : { permission }),
+      ...(declaration.scope === undefined ? {} : { scope: declaration.scope }),
+    };
+
     const inherited = SPECS.find(Object.getPrototypeOf(target) as object);
 
     if (inherited !== undefined && inherited.permission !== permission) {

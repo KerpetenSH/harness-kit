@@ -9,7 +9,7 @@ import type { InnerResult, RunInput, RunResult } from "./types/run.ts";
   steps: [FirstRunStep, InnerRunWorkflow],
 })
 export class OuterRunWorkflow extends WorkflowBase<RunInput, After<typeof FirstRunStep> & InnerResult, RunResult> {
-  protected finish(state: After<typeof FirstRunStep> & InnerResult): RunResult {
+  protected override finish(state: After<typeof FirstRunStep> & InnerResult): RunResult {
     return { first: state.first, second: state.second };
   }
 }

@@ -22,7 +22,7 @@ export class EchoCommand extends WorkflowBase<EchoInput, After<typeof EchoStep>,
     return { text: args.choice() === "loud" ? text.toUpperCase() : text };
   }
 
-  protected finish(): number {
+  protected override finish(): number {
     return ExitCode.OK;
   }
 }

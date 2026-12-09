@@ -1,15 +1,15 @@
-import { Inject } from "@asenajs/ioc";
-import { type After, FlowStep, FlowStepBase } from "../../src/index.ts";
+import { Inject, Service } from "@asenajs/ioc";
+import type { After } from "../../src/index.ts";
 import type { DiscountStep } from "./DiscountStep.ts";
 import { OrderBook } from "./OrderBook.ts";
 
-@FlowStep({ name: "total", description: "Adds up the prices and takes off the discount." })
-export class TotalStep extends FlowStepBase {
+@Service()
+export class TotalStep {
   @Inject(OrderBook)
   private readonly book!: OrderBook;
 
   public execute(state: After<typeof DiscountStep>) {
-    this.book.ran.push(this.name);
+    this.book.ran.push("total");
 
     const sum = state.prices.reduce((total, price) => total + price, 0);
 

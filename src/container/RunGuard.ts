@@ -1,4 +1,10 @@
-import { ComponentConstants, type ComponentPostProcessor, getOwnTypedMetadata, PostProcessor } from "@asenajs/ioc";
+import {
+  ComponentConstants,
+  type ComponentPostProcessor,
+  getOwnTypedMetadata,
+  PostProcessor,
+  Scope,
+} from "@asenajs/ioc";
 import { RunScope } from "../run/RunScope.ts";
 import type { RunClass } from "../run/types/run.ts";
 import { KitKinds } from "./KitKinds.ts";
@@ -11,7 +17,10 @@ import { KitKinds } from "./KitKinds.ts";
 @PostProcessor("harness-kit:run-guard")
 export class RunGuard implements ComponentPostProcessor {
   public postProcess<T>(instance: T, target: RunClass): T {
-    if (getOwnTypedMetadata<boolean>(KitKinds.RUN, target) !== true) return instance;
+    const isRunKind = getOwnTypedMetadata<boolean>(KitKinds.RUN, target) === true;
+    const isPrototype = getOwnTypedMetadata<Scope>(ComponentConstants.ScopeKey, target) === Scope.PROTOTYPE;
+
+    if (!isRunKind && !isPrototype) return instance;
 
     const name = getOwnTypedMetadata<string>(ComponentConstants.NameKey, target);
 

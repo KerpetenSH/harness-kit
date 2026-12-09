@@ -1,13 +1,14 @@
-import { Capability, CapabilityBase, OnFlowStart } from "../../src/index.ts";
+import { OnStart } from "@asenajs/ioc";
+import { Capability } from "../../src/index.ts";
 
-/** A run capability whose `"run"` hook always throws `FAILURE`; it counts the hook calls. */
+/** A run capability whose `@OnStart` hook always throws `FAILURE`; it counts the hook calls. */
 @Capability({ name: "broken-flow-source", description: "A source that cannot be opened.", scope: "run" })
-export class BrokenFlowSource extends CapabilityBase {
+export class BrokenFlowSource {
   public static readonly FAILURE = new Error("the broken flow source cannot be opened");
 
   public static opened = 0;
 
-  @OnFlowStart({ type: "run" })
+  @OnStart()
   public open(): void {
     BrokenFlowSource.opened++;
 

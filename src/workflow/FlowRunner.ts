@@ -1,4 +1,6 @@
+import { kebabName } from "../harness-kit-utils.ts";
 import type { Run } from "../run/Run.ts";
+import { StepContext } from "./StepContext.ts";
 import type {
   ChooseNode,
   DeriveNode,
@@ -134,13 +136,14 @@ export class FlowRunner {
     scope.added = { ...scope.added, ...fields };
   }
 
-  private async runPart(part: RunningPart, input: unknown): Promise<unknown> {
+  private async runPart(part: RunningPart, label: string, input: unknown): Promise<unknown> {
     await this.run.prepare(part);
 
     let output: unknown;
+    const context = new StepContext(label, this.run);
 
     try {
-      output = await part.execute(input as object);
+      output = await part.execute(input as object, context);
     } catch (error) {
       this.run.throwFailure();
 
@@ -154,18 +157,21 @@ export class FlowRunner {
 
   private async runStep(node: StepNode, scope: ExecutionScope): Promise<FlowEnding | undefined> {
     const part = this.partInstance(node.part);
+    const label = part.name ?? kebabName(node.part.name, "Step");
     const input = node.inputMap === undefined ? scope.state : node.inputMap(scope.state);
-    const output = await this.runPart(part, input);
+    const output = await this.runPart(part, label, input);
 
     if (output instanceof WorkflowEnd) return { result: output.result };
 
-    this.mergeOutput(scope, part.name, output, node.asKey);
+    this.mergeOutput(scope, label, output, node.asKey);
 
     return undefined;
   }
 
   private async runDerive(node: DeriveNode, scope: ExecutionScope): Promise<FlowEnding | undefined> {
-    const output = await node.fn(scope.state);
+    const output = await node.fn(scope.state, new StepContext(node.name, this.run));
+
+    if (output instanceof WorkflowEnd) return { result: output.result };
 
     this.mergeOutput(scope, node.name, output);
 
@@ -200,11 +206,12 @@ export class FlowRunner {
   private async runEnd(node: EndNode, scope: ExecutionScope): Promise<FlowEnding> {
     if (node.part !== undefined) {
       const part = this.partInstance(node.part);
-      const output = await this.runPart(part, scope.state);
+      const label = part.name ?? kebabName(node.part.name, "Step");
+      const output = await this.runPart(part, label, scope.state);
 
       if (!(output instanceof WorkflowEnd)) {
         throw new Error(
-          `the flow step ${part.name} is listed as an end of workflow ${scope.workflowName} and returned fields instead of this.end(result)`,
+          `the flow step ${label} is listed as an end of workflow ${scope.workflowName} and returned fields instead of ctx.end(result)`,
         );
       }
 

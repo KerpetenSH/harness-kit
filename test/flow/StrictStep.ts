@@ -1,8 +1,8 @@
-import { FlowStep, FlowStepBase } from "../../src/index.ts";
+import { Service } from "@asenajs/ioc";
 import type { StrictInput } from "./types/flow.ts";
 
-@FlowStep({ name: "strict", description: "Passes, or throws when the input asks it to crash." })
-export class StrictStep extends FlowStepBase {
+@Service()
+export class StrictStep {
   public execute(state: StrictInput) {
     if (state.crash === true) throw new Error("the strict flow step crashed");
 

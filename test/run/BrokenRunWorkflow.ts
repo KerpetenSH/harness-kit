@@ -8,7 +8,7 @@ import type { BrokenRunInput } from "./types/run.ts";
   steps: [SwallowingStep],
 })
 export class BrokenRunWorkflow extends WorkflowBase<BrokenRunInput, After<typeof SwallowingStep>, number> {
-  protected finish(state: After<typeof SwallowingStep>): number {
+  protected override finish(state: After<typeof SwallowingStep>): number {
     return state.ended;
   }
 }

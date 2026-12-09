@@ -1,11 +1,10 @@
-import { Inject } from "@asenajs/ioc";
-import { FlowStep, FlowStepBase } from "../../src/index.ts";
+import { Inject, Service } from "@asenajs/ioc";
 import { FlowLog } from "./FlowLog.ts";
 import { FlowWorkflow } from "./FlowWorkflow.ts";
 import type { CallInput } from "./types/flow.ts";
 
-@FlowStep({ name: "calling", description: "Runs the flow workflow with the label `inner`." })
-export class CallingStep extends FlowStepBase {
+@Service()
+export class CallingStep {
   @Inject(FlowWorkflow)
   private readonly flow!: FlowWorkflow;
 

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { CapabilityBase, capabilitySpec, Run } from "@kerpetensh/harness-kit";
+import { capabilitySpec, Run } from "@kerpetensh/harness-kit";
 import { sdkRoundTrip } from "@kerpetensh/harness-kit/ai-sdk";
 
 test("the two entry points share one copy of the kit's classes and registries", async () => {
@@ -15,7 +15,7 @@ test("the two entry points share one copy of the kit's classes and registries", 
     if (probe === undefined) throw new Error("the round trip gave its run no class");
 
     expect(capabilitySpec(probe).name).toBe("probe");
-    expect(instance).toBeInstanceOf(CapabilityBase);
+    expect(instance).toBeInstanceOf(probe);
   } finally {
     give.mockRestore();
   }

@@ -1,4 +1,5 @@
 import type { CommandSpec } from "../../cli/types/cli.ts";
+import type { StepContext } from "../StepContext.ts";
 import type { AddsOf, NeedsOf, PartClass } from "./workflow.ts";
 
 /** A named pure predicate over a slice of workflow state. */
@@ -38,7 +39,7 @@ export interface StepNode {
 export interface DeriveNode {
   readonly kind: "derive";
   readonly name: string;
-  readonly fn: (state: object) => object | Promise<object>;
+  readonly fn: (state: object, context: StepContext) => unknown;
 }
 
 export interface WhenNode {
@@ -169,7 +170,7 @@ export interface CompleteRunnableFlow extends AnyRunnableFlow {
 }
 
 export interface FlowSpec<FlowDef = CompleteRunnableFlow> {
-  readonly name: string;
+  readonly name?: string;
   readonly description: string;
   readonly flow: FlowDef;
   readonly steps?: undefined;

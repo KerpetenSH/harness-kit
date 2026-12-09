@@ -1,11 +1,10 @@
-import { Capability, CapabilityBase } from "../../src/index.ts";
+import { Capability, capabilitySpec } from "../../src/index.ts";
 import { Builds } from "./Builds.ts";
 
 @Capability({ name: "command-runner", description: "Runs a command.", permission: "commands:run", scope: "run" })
-export class CommandRunner extends CapabilityBase {
+export class CommandRunner {
   public constructor() {
-    super();
-    Builds.made.push(this.capabilityName);
+    Builds.made.push(capabilitySpec(new.target).name);
   }
 
   public run(command: string): string {

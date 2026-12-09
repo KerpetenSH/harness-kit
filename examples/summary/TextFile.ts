@@ -1,13 +1,12 @@
-import { Capability, CapabilityBase, RunValue } from "@kerpetensh/harness-kit";
+import { Capability, runKey, Use } from "@kerpetensh/harness-kit";
 
 @Capability({
-  name: "text-file",
   description: "Reads the text file the run is about.",
   permission: "files:read",
   scope: "run",
 })
-export class TextFile extends CapabilityBase {
-  @RunValue("path")
+export class TextFile {
+  @Use(runKey<string>("path"))
   private readonly path!: string;
 
   public read(): Promise<string> {

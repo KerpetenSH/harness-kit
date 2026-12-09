@@ -1,15 +1,15 @@
-import { Inject } from "@asenajs/ioc";
-import { type After, FlowStep, FlowStepBase } from "../../src/index.ts";
+import { Inject, Service } from "@asenajs/ioc";
+import type { After } from "../../src/index.ts";
 import type { ItemsStep } from "./ItemsStep.ts";
 import { OrderBook } from "./OrderBook.ts";
 
-@FlowStep({ name: "price", description: "Looks up the price of every item." })
-export class PriceStep extends FlowStepBase {
+@Service()
+export class PriceStep {
   @Inject(OrderBook)
   private readonly book!: OrderBook;
 
   public execute(state: After<typeof ItemsStep>) {
-    this.book.ran.push(this.name);
+    this.book.ran.push("price");
 
     const prices = state.items.map((item) => {
       const price = this.book.prices[item];

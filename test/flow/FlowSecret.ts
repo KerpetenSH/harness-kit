@@ -1,4 +1,5 @@
-import { Capability, CapabilityBase, OnFlowStart } from "../../src/index.ts";
+import { OnStart } from "@asenajs/ioc";
+import { Capability } from "../../src/index.ts";
 import { FlowLog } from "./FlowLog.ts";
 
 @Capability({
@@ -7,8 +8,8 @@ import { FlowLog } from "./FlowLog.ts";
   permission: "flow:secret",
   scope: "run",
 })
-export class FlowSecret extends CapabilityBase {
-  @OnFlowStart({ type: "run" })
+export class FlowSecret {
+  @OnStart()
   public open(): void {
     FlowLog.events.push("run secret");
   }

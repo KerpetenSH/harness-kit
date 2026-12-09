@@ -12,7 +12,7 @@ export class LockedFlowWorkflow extends WorkflowBase<GrantedInput, After<typeof 
     return { group: "given", every: false, permissions: input.permissions };
   }
 
-  protected finish(state: After<typeof LockedIndexFlowStep>): string {
+  protected override finish(state: After<typeof LockedIndexFlowStep>): string {
     return state.harness;
   }
 }

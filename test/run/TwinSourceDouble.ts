@@ -1,5 +1,5 @@
-import { RunService } from "../../src/index.ts";
+import { Scope, Service } from "@asenajs/ioc";
 import { TwinSource } from "./TwinSource.ts";
 
-@RunService("test:twin")
+@Service({ name: "test:twin", scope: Scope.PROTOTYPE })
 export class TwinSourceDouble extends TwinSource {}

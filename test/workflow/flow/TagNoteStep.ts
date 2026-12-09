@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase, Use } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../../src/index.ts";
 import type { TagNoteInput } from "../types/flow.ts";
 import { GatedNote } from "./GatedNote.ts";
 
-@FlowStep({ name: "tag-note", description: "Reads a defined tag field and formats a note." })
-export class TagNoteStep extends FlowStepBase {
+@Service()
+export class TagNoteStep {
   @Use(GatedNote)
   private readonly gated!: GatedNote;
 

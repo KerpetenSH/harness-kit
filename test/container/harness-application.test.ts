@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { SummaryWorkflow } from "../../examples/summary/SummaryWorkflow.ts";
+import { TextFile } from "../../examples/summary/TextFile.ts";
 import {
   CapabilityRegistry,
   HarnessApplication,
@@ -6,6 +8,7 @@ import {
   harnessSpec,
   type KitInstances,
   KitNames,
+  override,
   PermissionGroupError,
   PermissionGroupSet,
   RunGuard,
@@ -22,8 +25,9 @@ import { GroupedFlowWorkflow } from "../flow/GroupedFlowWorkflow.ts";
 import { LockedIndexFlowStep } from "../flow/LockedIndexFlowStep.ts";
 import { SecondStampHarness } from "../harness/SecondStampHarness.ts";
 import { StampHarness } from "../harness/StampHarness.ts";
-import { quietLogger } from "../harness-kit-utils.ts";
+import { log, mockClient, quietLogger } from "../harness-kit-utils.ts";
 import { StampTool } from "../tool/StampTool.ts";
+import { RegistryReader } from "./RegistryReader.ts";
 
 const groups = new PermissionGroupSet({ marked: ["marker:read"], searching: ["marker:read", "repo:search"] });
 const PROGRAM = [StampHarness, SecondStampHarness, StampTool, Marker, SearchCapability];
@@ -136,8 +140,48 @@ describe("a program on the kit", () => {
 
   test("a program without a component is refused", async () => {
     expect(((await failure(() => HarnessApplication.create({ components: [] }))) as Error).message).toBe(
-      "the program lists no component",
+      "the program lists no component or entry",
     );
+  });
+
+  test("discovers transitive components from entries and supports typed override()", async () => {
+    const mock = mockClient([
+      { toolCalls: [{ name: "read_file", input: {} }] },
+      { text: "done" },
+      { text: '{"summary":"from-override"}' },
+    ]);
+
+    const app = await HarnessApplication.create({
+      entries: [SummaryWorkflow],
+      overrides: [override(TextFile, { read: async () => "fake file text" })],
+      logger: quietLogger(),
+    });
+
+    await app.start();
+
+    try {
+      const workflow = await app.resolve(SummaryWorkflow);
+      const summary = await workflow.run({ path: "ignored.txt", llm: mock.client, log });
+
+      expect(summary).toBe("from-override");
+    } finally {
+      await app.stop();
+    }
+  });
+
+  test("discoverComponents skips internal kit parts injected by application components", async () => {
+    const app = await HarnessApplication.create({ entries: [RegistryReader], logger: quietLogger() });
+
+    await app.start();
+
+    try {
+      const reader = await app.resolve(RegistryReader);
+
+      expect(reader.capabilities).toBeInstanceOf(CapabilityRegistry);
+      expect(reader.harnesses).toBeInstanceOf(HarnessRegistry);
+    } finally {
+      await app.stop();
+    }
   });
 
   test("a start hook that fails throws its own error", async () => {

@@ -9,7 +9,7 @@ import type { ShopInput, ShopResult } from "./types/workflow.ts";
   steps: [OrderWorkflow, ReceiptStep],
 })
 export class ShopWorkflow extends WorkflowBase<ShopInput, After<typeof ReceiptStep>, ShopResult> {
-  protected finish(state: After<typeof ReceiptStep>): ShopResult {
+  protected override finish(state: After<typeof ReceiptStep>): ShopResult {
     return { receipt: state.receipt };
   }
 }

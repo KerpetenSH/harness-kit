@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase, Use } from "../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../src/index.ts";
 import { CountedService } from "./CountedService.ts";
 import type { RunInput } from "./types/run.ts";
 
-@FlowStep({ name: "second-run", description: "Reads the counted service of the run again." })
-export class SecondRunStep extends FlowStepBase {
+@Service()
+export class SecondRunStep {
   @Use(CountedService)
   private readonly counted!: CountedService;
 

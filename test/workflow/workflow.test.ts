@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { type Class, IocApplication } from "@asenajs/ioc";
 import {
   type After,
-  flowStepSpec,
   KitNames,
   PermissionGroupSet,
+  Run,
   RunScope,
   registeredName,
+  StepContext,
   WiringError,
   WorkflowEnd,
   WorkflowRegistry,
@@ -25,7 +26,6 @@ import { TallyStep } from "./TallyStep.ts";
 import { TallyWorkflow } from "./TallyWorkflow.ts";
 import { TotalStep } from "./TotalStep.ts";
 import type { OrderInput } from "./types/workflow.ts";
-import { UnmarkedStep } from "./UnmarkedStep.ts";
 import { UnmarkedWorkflow } from "./UnmarkedWorkflow.ts";
 
 const COMPONENTS: readonly Class[] = [
@@ -90,7 +90,8 @@ async function failure(run: () => Promise<unknown>): Promise<unknown> {
 }
 
 const IMPORTS = [
-  'import { type After, FlowStep, FlowStepBase, type PartClass, Workflow, WorkflowBase } from "../src/index.ts";',
+  'import { Service } from "@asenajs/ioc";',
+  'import { type After, type PartClass, Workflow, WorkflowBase } from "../src/index.ts";',
   'import { DiscountStep } from "./workflow/DiscountStep.ts";',
   'import { ItemsStep } from "./workflow/ItemsStep.ts";',
   'import { PriceStep } from "./workflow/PriceStep.ts";',
@@ -105,7 +106,7 @@ function order(steps: string, result = "OrderResult"): string {
     ...IMPORTS,
     `@Workflow({ name: "order", description: "Prices an order.", steps: [${steps}] })`,
     `export class Probe extends WorkflowBase<OrderInput, After<typeof TotalStep>, ${result}> {`,
-    `  protected finish(state: After<typeof TotalStep>): ${result} {`,
+    `  protected override finish(state: After<typeof TotalStep>): ${result} {`,
     `    return ${result === "ShopResult" ? "{ receipt: String(state.total) }" : '{ total: state.total, note: "" }'};`,
     "  }",
     "}",
@@ -116,8 +117,8 @@ function order(steps: string, result = "OrderResult"): string {
 function step(expression: string): string {
   return [
     ...IMPORTS,
-    '@FlowStep({ name: "probe", description: "Reads the state." })',
-    "export class Probe extends FlowStepBase {",
+    "@Service()",
+    "export class Probe {",
     "  public execute(state: After<typeof DiscountStep>) {",
     `    return { probe: ${expression} };`,
     "  }",
@@ -133,7 +134,7 @@ function held(declaration: string): string {
     "",
     '@Workflow({ name: "order", description: "Prices an order.", steps })',
     "export class Probe extends WorkflowBase<OrderInput, OrderInput, OrderResult> {",
-    "  protected finish(): OrderResult {",
+    "  protected override finish(): OrderResult {",
     '    return { total: 0, note: "" };',
     "  }",
     "}",
@@ -238,12 +239,14 @@ describe("WorkflowBase", () => {
 
     expect(total.execute(state)).toEqual({ total: 3 });
 
-    expect(await items.execute({ customer: "Ada", items: [] })).toEqual(new WorkflowEnd({ total: 0, note: "empty" }));
+    const run = new Run({ group: PermissionGroupSet.ALL, every: true });
+
+    expect(await items.execute({ customer: "Ada", items: [] }, new StepContext("items", run))).toEqual(
+      new WorkflowEnd({ total: 0, note: "empty" }),
+    );
   });
 
   test("the specs give the name, the description and the flow step order without building anything", () => {
-    expect(flowStepSpec(PriceStep)).toEqual({ name: "price", description: "Looks up the price of every item." });
-
     expect(workflowSpec(OrderWorkflow)).toEqual({
       name: "order",
       description: "Prices an order of items.",
@@ -253,17 +256,15 @@ describe("WorkflowBase", () => {
     expect(workflowSpec(ShopWorkflow).steps).toEqual([OrderWorkflow, ReceiptStep]);
   });
 
-  test("the decorators register flow steps as flow-step:<name> and workflows as workflow:<name>, and the instances carry their names", async () => {
-    const { app, shop: workflow, total } = await shop();
+  test("the decorators register workflows as workflow:<name>, and the instances carry their names", async () => {
+    const { app, shop: workflow } = await shop();
 
-    expect(registeredName(app.container, PriceStep)).toBe("flow-step:price");
+    expect(registeredName(app.container, PriceStep)).toBe("PriceStep");
     expect(registeredName(app.container, OrderWorkflow)).toBe("workflow:order");
-    expect(total.name).toBe("total");
     expect(workflow.name).toBe("shop");
   });
 
-  test("a class not marked with @FlowStep or @Workflow has no spec", () => {
-    expect(() => new UnmarkedStep()).toThrow("the class is not marked with @FlowStep");
+  test("a class not marked with @Workflow has no spec", () => {
     expect(() => new UnmarkedWorkflow()).toThrow("the class is not marked with @Workflow");
   });
 });

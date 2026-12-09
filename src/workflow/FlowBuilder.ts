@@ -1,5 +1,6 @@
 import { EndedFlow } from "./EndedFlow.ts";
 import { FinishedFlow } from "./FinishedFlow.ts";
+import type { StepContext } from "./StepContext.ts";
 import type {
   AllBranchesEnded,
   AnyBranchMap,
@@ -111,12 +112,18 @@ export class FlowBuilder<
     return new FlowBuilder<object, BranchState, EmptyAdded, Result, never>([]);
   }
 
-  /** Appends a `@FlowStep` or nested `@Workflow` class directly to the current state. */
+  /** Appends a step service or nested `@Workflow` class directly to the current state. */
   public step<Part extends PartClass>(
     part: Part & CheckStep<NoInfer<Part>, State, Result>,
   ): FlowBuilder<Input, State & AddsOf<Part>, Added & AddsOf<Part>, Result, EndResults | EndResultOf<Part>>;
 
-  /** Appends a `@FlowStep` or nested `@Workflow` with explicit `input` mapping and optional `as` scoping. */
+  /** Appends an inline named step transformation whose returned fields join the state. */
+  public step<Out extends object>(
+    name: string,
+    fn: (state: State, context: StepContext) => (Out | Promise<Out>) & CheckDerive<NoInfer<Out>, State>,
+  ): FlowBuilder<Input, State & Out, Added & Out, Result, EndResults>;
+
+  /** Appends a step service or nested `@Workflow` with explicit `input` mapping and optional `as` scoping. */
   public step<Part extends PartClass, const As extends string | undefined = undefined>(
     part: Part,
     options: StepMappedOptions<State, Part, As> & CheckAdaptedStep<NoInfer<Part>, NoInfer<As>, State, Result>,
@@ -128,7 +135,7 @@ export class FlowBuilder<
     EndResults | EndResultOf<Part>
   >;
 
-  /** Appends a `@FlowStep` or nested `@Workflow` scoped under `options.as`. */
+  /** Appends a step service or nested `@Workflow` scoped under `options.as`. */
   public step<Part extends PartClass, const As extends string>(
     part: Part & CheckStepInput<NoInfer<Part>, State, Result>,
     options: StepAsOptions<As> & CheckAdaptedStep<NoInfer<Part>, NoInfer<As>, State, Result>,
@@ -140,10 +147,23 @@ export class FlowBuilder<
     EndResults | EndResultOf<Part>
   >;
 
-  public step(part: PartClass, options?: StepImplOptions): AnyRunnableFlow {
+  public step(
+    partOrName: PartClass | string,
+    optionsOrFn?: StepImplOptions | ((state: never, context: StepContext) => object | Promise<object>),
+  ): AnyRunnableFlow {
+    if (typeof partOrName === "string") {
+      return this.append<object, object>({
+        kind: "derive",
+        name: partOrName,
+        fn: optionsOrFn as (state: object, context: StepContext) => unknown,
+      });
+    }
+
+    const options = optionsOrFn as StepImplOptions | undefined;
+
     const node: FlowNode = {
       kind: "step",
-      part,
+      part: partOrName,
       ...(options?.input === undefined ? {} : { inputMap: options.input as (state: object) => object }),
       ...(options?.as === undefined ? {} : { asKey: options.as }),
     };
@@ -154,12 +174,12 @@ export class FlowBuilder<
   /** Appends a pure/async inline state transformation whose returned fields join the state. */
   public derive<Out extends object>(
     name: string,
-    fn: (state: State) => (Out | Promise<Out>) & CheckDerive<NoInfer<Out>, State>,
+    fn: (state: State, context: StepContext) => (Out | Promise<Out>) & CheckDerive<NoInfer<Out>, State>,
   ): FlowBuilder<Input, State & Out, Added & Out, Result, EndResults> {
     return this.append<State & Out, Added & Out>({
       kind: "derive",
       name,
-      fn: fn as (state: object) => object | Promise<object>,
+      fn: fn as (state: object, context: StepContext) => unknown,
     });
   }
 

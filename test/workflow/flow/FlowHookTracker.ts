@@ -1,10 +1,10 @@
-import { OnFlowStart, RunService } from "../../../src/index.ts";
+import { OnStart, Scope, Service } from "@asenajs/ioc";
 
-@RunService("flow-hook-tracker")
+@Service({ name: "flow-hook-tracker", scope: Scope.PROTOTYPE })
 export class FlowHookTracker {
   public readonly started: string[] = [];
 
-  @OnFlowStart({ type: "workflow" })
+  @OnStart()
   public record(): void {
     this.started.push("hook");
   }

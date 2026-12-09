@@ -21,7 +21,7 @@ export class StrictWorkflow extends WorkflowBase<StrictInput, After<typeof Stric
     return `rescued in group ${state.group}: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  protected finish(state: After<typeof StrictStep>): string {
+  protected override finish(state: After<typeof StrictStep>): string {
     return state.passed ? "passed" : "failed";
   }
 }

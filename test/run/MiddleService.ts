@@ -1,9 +1,9 @@
-import { OnStart } from "@asenajs/ioc";
-import { RunService, Use } from "../../src/index.ts";
+import { OnStart, Scope, Service } from "@asenajs/ioc";
+import { Use } from "../../src/index.ts";
 import { BuildOrder } from "./BuildOrder.ts";
 import { LeafService } from "./LeafService.ts";
 
-@RunService("test:middle")
+@Service({ name: "test:middle", scope: Scope.PROTOTYPE })
 export class MiddleService {
   @Use(LeafService)
   public readonly leaf!: LeafService;

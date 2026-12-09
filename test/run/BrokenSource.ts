@@ -1,5 +1,5 @@
 import { OnStart } from "@asenajs/ioc";
-import { Capability, CapabilityBase } from "../../src/index.ts";
+import { Capability } from "../../src/index.ts";
 
 /** A run capability whose build always throws `FAILURE`; it counts the builds the runs start. */
 @Capability({
@@ -8,7 +8,7 @@ import { Capability, CapabilityBase } from "../../src/index.ts";
   permission: "repo:read",
   scope: "run",
 })
-export class BrokenSource extends CapabilityBase {
+export class BrokenSource {
   public static readonly FAILURE = new Error("the broken source cannot be built");
 
   public static builds = 0;

@@ -13,7 +13,7 @@ export class GroupedFlowWorkflow extends WorkflowBase<GroupedInput, After<typeof
     return input.group;
   }
 
-  protected finish(state: After<typeof LockedIndexFlowStep>): string {
+  protected override finish(state: After<typeof LockedIndexFlowStep>): string {
     return state.harness;
   }
 }
