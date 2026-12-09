@@ -196,15 +196,19 @@ export abstract class HarnessBase<
   }
 
   private finalOutput(): z.ZodType<Output> {
-    if (this.output === undefined) throw this.noFinalAnswer();
+    const output = this.output ?? (this.spec.output as z.ZodType<Output> | undefined);
 
-    return this.output;
+    if (output === undefined) throw this.noFinalAnswer();
+
+    return output;
   }
 
   private finalRequest(): string {
-    if (this.finalizeRequest === undefined) throw this.noFinalAnswer();
+    const request = this.finalizeRequest ?? this.spec.finalizeRequest;
 
-    return this.finalizeRequest;
+    if (request === undefined) throw this.noFinalAnswer();
+
+    return request;
   }
 
   private noFinalAnswer(): Error {

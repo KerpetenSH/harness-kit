@@ -1,6 +1,5 @@
 import type { ReadableStreamDefaultReader } from "node:stream/web";
 import { errorMessage } from "../harness-kit-utils.ts";
-import { CapabilityBase } from "./CapabilityBase.ts";
 import { ProcessTimeoutError } from "./ProcessTimeoutError.ts";
 import type { PipedProcess, ProcessOutcome, ProcessResult, ProcessSettings } from "./types/capability.ts";
 
@@ -27,7 +26,7 @@ import type { PipedProcess, ProcessOutcome, ProcessResult, ProcessSettings } fro
  * The kill reaches the started program only. A program that one started in turn is not killed: the method stops
  * waiting for it and returns, and that program goes on until it ends by itself.
  */
-export abstract class ProcessCapability extends CapabilityBase {
+export abstract class ProcessCapability {
   /** The longest a program started by `collect` or `stream` may take to finish: 5 minutes. */
   public static readonly MAX_RUN_MS = 300_000;
 

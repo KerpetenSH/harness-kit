@@ -20,7 +20,7 @@ bun add ai @ai-sdk/anthropic @ai-sdk/openai @openrouter/ai-sdk-provider
 
 The kit runs on Bun 1.4 or newer. Your `tsconfig.json` needs `"experimentalDecorators": true` and the Bun types (`@types/bun`).
 
-When you compile your program to JavaScript with `tsc`, also set `"useDefineForClassFields": false`. With the default for `ES2022` and newer targets, `tsc` writes every declared field into the class, and a field written that way hides the getter that `@Use` and `@RunValue` put there: the field reads `undefined`. Running the TypeScript files with Bun needs no such setting.
+When you compile your program to JavaScript with `tsc`, also set `"useDefineForClassFields": false`. With the default for `ES2022` and newer targets, `tsc` writes every declared field into the class, and a field written that way hides the getter that `@Use` puts there: the field reads `undefined`. Running the TypeScript files with Bun needs no such setting.
 
 ## The kinds
 
@@ -28,23 +28,19 @@ A class that does work is a component. A decorator marks it, the container build
 
 | Kind | Marked with | What it is |
 |---|---|---|
-| Capability | `@Capability({ name, description, permission?, scope? })`, `extends CapabilityBase` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, and can give the program an input on its standard input). With `scope: "run"` it is built once per run. |
-| Service | `@Service(name)` from `@asenajs/ioc` | Logic with no outside reach, one instance for the program. |
-| Run service | `@RunService(name)` | Logic or state that belongs to one run. |
-| Tool | `@Tool({ name, description, input })` | Something a model can call. `input` is a zod schema. |
-| Harness | `@Harness({ name, tools, permissions })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
-| Context | `@Context({ ...limits })`, `extends ContextBase` | The text a harness sends to the model. It is no component: the harness builds it with `new`. |
-| Flow step | `@FlowStep({ name, description })`, `extends FlowStepBase` | One step of a workflow. It reads the state so far and adds fields to it. |
-| Workflow | `@Workflow({ name, description, steps, command? })`, `extends WorkflowBase` | A chain of flow steps over one state. With a `command` it is a command of a CLI. |
-| CLI | `@CLI({ name, version, commands })`, `extends CliBase` | A command-line program whose commands are workflows. |
+| Capability | `@Capability({ name?, description?, permission?, scope? })` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, and can give the program an input on its standard input). With `scope: "run"` it is built once per run. |
+| Service | `@Service(name)` or `@Service({ scope: Scope.PROTOTYPE })` from `@asenajs/ioc` | Logic with no outside reach: singleton by default, or per-run with `Scope.PROTOTYPE`. |
+| Tool | `@Tool({ name?, description, input })` | Something a model can call. `input` is a zod schema. |
+| Harness | `@Harness({ name?, tools, permissions?, output?, finalizeRequest? })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
+| Workflow | `@Workflow({ name?, description, flow? / steps?, command? })`, `extends WorkflowBase` / `FlowWorkflowBase` | A workflow over one state, with branching/parallel `flow(...)` or `define()`. With a `command` it is a command of a CLI. |
 
 A class takes another through a field:
 
 - `@Inject(Class)` from `@asenajs/ioc` gives a singleton of the program.
-- `@Use(Class)` gives a capability or a run component in the run that is going on. A tool, a flow step or a run component declares it. A tool takes only capabilities that declare a permission, and only a tool's `@Use` is checked against the permission grant of the run.
-- `@RunValue(key)` gives a run component a value of its run, which is a field of the workflow's input.
+- `@Use(Class, { optional?: true })` gives a capability or a run component in the run that is going on. A tool, a step or a run component declares it. A tool takes only capabilities that declare a permission, and only a tool's `@Use` is checked against the permission grant of the run.
+- `@Use(runKey<T>("key"))` gives a run component a typed value of its run, which is a field of the workflow's input.
 
-A workflow opens a run. The run has a permission grant, the workflow's input as its values, and one instance of each run component.
+A workflow opens a run. The run has a permission grant, the workflow's input as its values, and one instance of each run component. Programs bootstrap via `HarnessApplication.create({ entries: [...] })` (which discovers tools, steps, `@Use`, and `@Inject` dependencies automatically) and `createCli(...)` for CLIs. `DataFence` wraps untrusted prompt sections in nonce-fenced blocks.
 
 To run one harness over many jobs, a flow step builds a `HarnessPool` with `new`: at most `parallel` jobs at a time, one shared deadline, a result for every job in the order of the jobs, and the usage of all of them summed. A job that fails or starts too late gets an error result of its own and the others go on; a run component that cannot be built stops the pool.
 
@@ -80,21 +76,20 @@ The doc comments in the source are the reference.
 
 A program that has a model read a text file and summarize it. Every file below is in [`examples/summary`](examples/summary), and the tests run it.
 
-A capability is the kind of class that reaches outside the program. This one reads a file. It belongs to one run (`scope: "run"`) and reads the one file the run is about: `@RunValue("path")` gives it the `path` of the workflow's input. The model cannot name another file.
+A capability is the kind of class that reaches outside the program. This one reads a file. It belongs to one run (`scope: "run"`) and reads the one file the run is about: `@Use(runKey<string>("path"))` gives it the typed `path` of the workflow's input. The model cannot name another file.
 
 `examples/summary/TextFile.ts`
 
 ```ts
-import { Capability, CapabilityBase, RunValue } from "@kerpetensh/harness-kit";
+import { Capability, runKey, Use } from "@kerpetensh/harness-kit";
 
 @Capability({
-  name: "text-file",
   description: "Reads the text file the run is about.",
   permission: "files:read",
   scope: "run",
 })
-export class TextFile extends CapabilityBase {
-  @RunValue("path")
+export class TextFile {
+  @Use(runKey<string>("path"))
   private readonly path!: string;
 
   public read(): Promise<string> {
@@ -133,7 +128,7 @@ export interface SummaryInput {
 }
 ```
 
-A tool the model can call. It takes the capability with `@Use`; the kit checks the input against the schema before `execute` runs. The tool takes no input, so the model chooses when to read, not what.
+A tool the model can call. It takes the capability with `@Use`; the kit checks the input against the schema before `execute` runs and derives its tool name (`read_file`) from the class name.
 
 `examples/summary/ReadFileTool.ts`
 
@@ -142,7 +137,7 @@ import { Tool, Use } from "@kerpetensh/harness-kit";
 import { readFileInput } from "./schemas/summary-schema";
 import { TextFile } from "./TextFile";
 
-@Tool({ name: "read_file", description: "Returns the text of the file to summarize.", input: readFileInput })
+@Tool({ description: "Returns the text of the file to summarize.", input: readFileInput })
 export class ReadFileTool {
   @Use(TextFile)
   private readonly file!: TextFile;
@@ -153,7 +148,7 @@ export class ReadFileTool {
 }
 ```
 
-A harness: a model with tools on one request. It lists the permissions its tools use.
+A harness: a model with tools on one request. Its permissions are derived automatically from its tools unless locked explicitly.
 
 `examples/summary/SummaryHarness.ts`
 
@@ -163,11 +158,12 @@ import { ReadFileTool } from "./ReadFileTool";
 import { summaryOutput } from "./schemas/summary-schema";
 import type { Summary } from "./types/summary";
 
-@Harness({ name: "summary", tools: [ReadFileTool], permissions: ["files:read"] })
+@Harness({
+  tools: [ReadFileTool],
+  output: summaryOutput,
+  finalizeRequest: "Give the summary now.",
+})
 export class SummaryHarness extends HarnessBase<string, Summary> {
-  protected override readonly output = summaryOutput;
-  protected override readonly finalizeRequest = "Give the summary now.";
-
   protected instructions(): string {
     return "Read the file with read_file, then summarize it in one sentence.";
   }
@@ -178,71 +174,54 @@ export class SummaryHarness extends HarnessBase<string, Summary> {
 }
 ```
 
-A flow step. It takes the harness with `@Inject` and returns the fields it adds to the state.
-
-`examples/summary/SummaryStep.ts`
-
-```ts
-import { Inject } from "@asenajs/ioc";
-import { FlowStep, FlowStepBase } from "@kerpetensh/harness-kit";
-import { SummaryHarness } from "./SummaryHarness";
-import type { SummaryInput } from "./types/summary";
-
-@FlowStep({ name: "summarize", description: "Has the model read the file and summarize it." })
-export class SummaryStep extends FlowStepBase {
-  @Inject(SummaryHarness)
-  private readonly harness!: SummaryHarness;
-
-  public async execute(state: SummaryInput) {
-    const deadline = Date.now() + 60_000;
-
-    const run = await this.harness.run(state.path, {
-      llm: state.llm,
-      limits: { maxToolCalls: 5, stepDeadline: deadline, finalizeDeadline: deadline + 30_000 },
-      now: Date.now,
-      log: state.log,
-    });
-
-    if (run.value === undefined) throw new Error(`the model gave no summary: ${run.error ?? run.partialReason}`);
-
-    return { summary: run.value.summary };
-  }
-}
-```
-
-A workflow: the flow steps in order, and the result built from the final state. The compiler checks that each step finds the fields it reads.
+A workflow: defines a typed `flow(...)` over the input and runs the harness.
 
 `examples/summary/SummaryWorkflow.ts`
 
 ```ts
-import { type After, Workflow, WorkflowBase } from "@kerpetensh/harness-kit";
-import { SummaryStep } from "./SummaryStep";
+import { Inject } from "@asenajs/ioc";
+import { flow, Workflow, WorkflowBase } from "@kerpetensh/harness-kit";
+import { SummaryHarness } from "./SummaryHarness";
 import type { SummaryInput } from "./types/summary";
 
-@Workflow({ name: "summary", description: "Summarizes a text file.", steps: [SummaryStep] })
-export class SummaryWorkflow extends WorkflowBase<SummaryInput, After<typeof SummaryStep>, string> {
-  protected finish(state: After<typeof SummaryStep>): string {
-    return state.summary;
+@Workflow({ description: "Summarizes a text file." })
+export class SummaryWorkflow extends WorkflowBase<SummaryInput, SummaryInput, string> {
+  @Inject(SummaryHarness)
+  private readonly harness!: SummaryHarness;
+
+  protected override define() {
+    return flow<SummaryInput, string>()
+      .step("summarize", async (state) => {
+        const deadline = Date.now() + 60_000;
+
+        const run = await this.harness.run(state.path, {
+          llm: state.llm,
+          limits: { maxToolCalls: 5, stepDeadline: deadline, finalizeDeadline: deadline + 30_000 },
+          now: Date.now,
+          log: state.log,
+        });
+
+        if (run.value === undefined) throw new Error(`the model gave no summary: ${run.error ?? run.partialReason}`);
+
+        return { summary: run.value.summary };
+      })
+      .finish((state) => state.summary);
   }
 }
 ```
 
-The program: it lists its components, starts the container and runs the workflow.
+The program: it passes its root `entries`, starts the container and runs the workflow.
 
 `examples/summary/summary-utils.ts`
 
 ```ts
 import { HarnessApplication } from "@kerpetensh/harness-kit";
-import { ReadFileTool } from "./ReadFileTool";
-import { SummaryHarness } from "./SummaryHarness";
-import { SummaryStep } from "./SummaryStep";
 import { SummaryWorkflow } from "./SummaryWorkflow";
-import { TextFile } from "./TextFile";
 import type { SummaryInput } from "./types/summary";
 
 export async function summarize(input: SummaryInput): Promise<string> {
   const app = await HarnessApplication.create({
-    components: [TextFile, ReadFileTool, SummaryHarness, SummaryStep, SummaryWorkflow],
+    entries: [SummaryWorkflow],
   });
 
   await app.start();

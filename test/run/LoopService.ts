@@ -1,6 +1,7 @@
-import { RunService, Use } from "../../src/index.ts";
+import { Scope, Service } from "@asenajs/ioc";
+import { Use } from "../../src/index.ts";
 
-@RunService("test:loop")
+@Service({ name: "test:loop", scope: Scope.PROTOTYPE })
 export class LoopService {
   @Use(LoopService)
   public readonly self!: LoopService;

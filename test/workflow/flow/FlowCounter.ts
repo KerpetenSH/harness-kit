@@ -1,7 +1,7 @@
-import { Capability, CapabilityBase } from "../../../src/index.ts";
+import { Capability } from "../../../src/index.ts";
 
 @Capability({ name: "flow-counter", description: "Counts invocations and tracks build lifecycle.", scope: "run" })
-export class FlowCounter extends CapabilityBase {
+export class FlowCounter {
   public calls = 0;
 
   public bump(): number {

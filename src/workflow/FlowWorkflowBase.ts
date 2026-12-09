@@ -1,6 +1,5 @@
 import type { FlowInput, FlowResult, FlowState } from "./types/checks.ts";
 import type { CompleteRunnableFlow } from "./types/flow.ts";
-import { workflowSpec } from "./Workflow.decorator.ts";
 import { WorkflowBase } from "./WorkflowBase.ts";
 
 /**
@@ -12,14 +11,14 @@ export abstract class FlowWorkflowBase<F extends CompleteRunnableFlow> extends W
   FlowInput<F> & FlowState<F>,
   FlowResult<F>
 > {
-  protected finish(state: FlowInput<F> & FlowState<F>): FlowResult<F> | Promise<FlowResult<F>> {
-    const spec = workflowSpec(this.constructor);
+  protected override finish(state: FlowInput<F> & FlowState<F>): FlowResult<F> | Promise<FlowResult<F>> {
+    const activeFlow = this.resolvedFlow();
 
-    if (spec.flow === undefined) {
+    if (activeFlow === undefined) {
       throw new Error(`the workflow ${this.name} is missing its @Workflow flow definition`);
     }
 
-    const { finishFn } = spec.flow;
+    const { finishFn } = activeFlow;
 
     if (finishFn === undefined) {
       throw new Error(`every path of the workflow ${this.name} ends in a branch; finish cannot run`);

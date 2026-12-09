@@ -9,7 +9,7 @@ import { PermissionError } from "../permission/PermissionError.ts";
 import { grants } from "../permission/permission-utils.ts";
 import type { PermissionGrant } from "../permission/types/permission.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
-import { FlowHooks } from "./FlowHooks.ts";
+import type { RunKey } from "./RunKey.ts";
 import { RunScope } from "./RunScope.ts";
 import type { RegisteredClass, RunClass, RunFailure, RunSetup } from "./types/run.ts";
 
@@ -41,9 +41,7 @@ import type { RegisteredClass, RunClass, RunFailure, RunSetup } from "./types/ru
  * with `test: true` is the exception, for a test or a self-check that runs a harness on its own: there a use the grant
  * does not give fails at the tool call.
  *
- * The run's values start with those it is opened with; each workflow that starts in it adds its input with `join`. A
- * run component's `@OnFlowStart({ type: "run" })` methods run right after its build, before anything reads it; a
- * starting workflow has the run build what it reaches with `startFlow`, which also runs the `"workflow"` hooks.
+ * The run's values start with those it is opened with; each workflow that starts in it adds its input with `join`.
  */
 export class Run {
   private static readonly QUEUES = new WeakMap<Container, Promise<unknown>>();
@@ -55,7 +53,6 @@ export class Run {
   private readonly instances = new Map<RunClass, object>();
   private readonly owners = new Map<RunClass, boolean>();
   private readonly waits = new Map<RunClass, RunClass>();
-  private readonly given = new Set<object>();
   private readonly test: boolean;
   private flowing = false;
   private failed: RunFailure | undefined;
@@ -131,15 +128,14 @@ export class Run {
 
     this.instances.set(target, instance);
     this.builds.set(target, Promise.resolve(instance));
-    this.given.add(instance);
 
     return this;
   }
 
   /**
    * Adds `values`, the input of a workflow that starts in this run, to the values its components read with
-   * `@RunValue`. A key the run already has must come with the same value; another value throws an error that names the
-   * key, and then no value is added.
+   * `@Use(runKey)` or `run.get(key)`. A key the run already has must come with the same value; another value throws an
+   * error that names the key, and then no value is added.
    */
   public join(values: object): void {
     const entries = Object.entries(values);
@@ -155,26 +151,23 @@ export class Run {
     for (const [key, value] of entries) this.values.set(key, value);
   }
 
-  /**
-   * Makes the run ready for a workflow that starts in it: builds each class of `targets` in the given order, which
-   * runs its `"run"` hooks once in the run, then runs its `"workflow"` hooks. An instance given with `give` is taken
-   * as it is, without its hooks.
-   */
-  public async startFlow(targets: readonly RunClass[]): Promise<void> {
+  /** Marks this run as started inside a workflow so harnesses may execute in it. */
+  public startFlow(): void {
     this.flowing = true;
-
-    for (const target of targets) {
-      const instance = await this.ready(target);
-
-      if (this.given.has(instance)) continue;
-
-      await RunScope.enter(this, () => FlowHooks.call(instance, "workflow"));
-    }
   }
 
   /** The instance of `target` in this run, built first when the run has none yet. */
   public async ready<T extends object>(target: RunClass<T>): Promise<T> {
     return (await this.build(target, [])) as T;
+  }
+
+  /** Reads a typed `RunKey<T>` value from this run, throwing if the run does not hold it. */
+  public get<T>(key: RunKey<T>): T {
+    if (!this.values.has(key.key)) {
+      throw new Error(`the run does not have the run value ${JSON.stringify(key.key)}`);
+    }
+
+    return this.values.get(key.key) as T;
   }
 
   /**
@@ -219,7 +212,7 @@ export class Run {
     return instance;
   }
 
-  /** What a `@RunValue` field of `owner` reads: the value of this run under `key`. */
+  /** What a `@Use(runKey)` field of `owner` reads: the value of this run under `key`. */
   public value(owner: object, field: string, key: string): unknown {
     if (!this.values.has(key)) {
       throw new Error(
@@ -271,7 +264,10 @@ export class Run {
     if (container === undefined || this.builds.has(asked)) return asked;
 
     const name = registeredName(container, asked);
-    const entry = name === undefined ? undefined : container.services[name];
+
+    if (name === undefined || container.isOverridden(name)) return asked;
+
+    const entry = container.services[name];
 
     return entry === undefined || Array.isArray(entry) ? asked : entry.Class;
   }
@@ -332,9 +328,6 @@ export class Run {
     const instance = await this.resolve(container, name);
 
     RunScope.bind(instance, this);
-
-    await RunScope.enter(this, () => FlowHooks.call(instance, "run"));
-
     this.instances.set(target, instance);
 
     return instance;

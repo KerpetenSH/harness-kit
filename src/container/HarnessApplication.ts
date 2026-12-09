@@ -2,6 +2,7 @@ import { type Class, type Container, IocApplication, StartHookError } from "@ase
 import type { Io } from "../cli/types/cli.ts";
 import { PermissionGroupSet } from "../permission/PermissionGroupSet.ts";
 import { CapabilityRegistry } from "./CapabilityRegistry.ts";
+import { discoverComponents, normalizeOverrides } from "./container-utils.ts";
 import { HarnessRegistry } from "./HarnessRegistry.ts";
 import { KitNames } from "./KitNames.ts";
 import { RunGuard } from "./RunGuard.ts";
@@ -9,13 +10,8 @@ import type { HarnessApplicationOptions } from "./types/container.ts";
 import { WorkflowRegistry } from "./WorkflowRegistry.ts";
 
 /**
- * A program on the kit: an `@asenajs/ioc` container that the kit sets up. The kit registers its own parts itself,
- * `RunGuard`, `HarnessRegistry`, `WorkflowRegistry` and `CapabilityRegistry`, and its two values, the io and the
- * permission groups, which the program gives as options. The program lists only its own components and gives the
- * values the container cannot build as `instances`.
- *
- * A program that lists one of the kit's parts among its components, or registers an instance under one of the kit's
- * names, is refused.
+ * A program on the kit: an `@asenajs/ioc` container that the kit sets up. The kit registers its own parts itself:
+ * `RunGuard`, `HarnessRegistry`, `WorkflowRegistry` and `CapabilityRegistry`.
  */
 export class HarnessApplication {
   /** The kit's own components, registered in every program. */
@@ -32,13 +28,15 @@ export class HarnessApplication {
     this.app = app;
   }
 
-  /** Builds the container: the program's components and the kit's parts. Nothing is started yet. */
+  /** Builds the container: the discovered entries + explicit components and the kit's parts. Nothing is started yet. */
   public static async create(options: HarnessApplicationOptions): Promise<HarnessApplication> {
-    const { components, instances = {}, overrides, logger } = options;
+    const { entries = [], components = [], instances = {}, overrides, logger } = options;
+    const discovered = entries.length === 0 ? [] : discoverComponents(entries);
+    const merged = [...new Set([...discovered, ...components])];
 
-    if (components.length === 0) throw new Error("the program lists no component");
+    if (merged.length === 0) throw new Error("the program lists no component or entry");
 
-    const parts = components.filter((component) => HarnessApplication.PARTS.includes(component));
+    const parts = merged.filter((component) => HarnessApplication.PARTS.includes(component));
 
     if (parts.length > 0) {
       throw new Error(
@@ -54,15 +52,17 @@ export class HarnessApplication {
       );
     }
 
+    const resolvedOverrides = normalizeOverrides(overrides);
+
     const app = await IocApplication.create({
-      components: [...components],
+      components: merged,
       imports: [HarnessApplication.PARTS],
       instances: {
         ...instances,
         [KitNames.IO]: options.io ?? HarnessApplication.PROCESS_IO,
         [KitNames.PERMISSION_GROUPS]: options.permissionGroups ?? new PermissionGroupSet({}),
       },
-      ...(overrides === undefined ? {} : { overrides: { ...overrides } }),
+      ...(resolvedOverrides === undefined ? {} : { overrides: resolvedOverrides }),
       ...(logger === undefined ? {} : { logger }),
     });
 

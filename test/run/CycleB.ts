@@ -1,5 +1,5 @@
-import { RunService } from "../../src/index.ts";
+import { Scope, Service } from "@asenajs/ioc";
 
 /** The test closes the cycle by giving it a `@Use` of `CycleA`, which this file cannot import. */
-@RunService("test:cycle-b")
+@Service({ name: "test:cycle-b", scope: Scope.PROTOTYPE })
 export class CycleB {}

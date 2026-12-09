@@ -1,14 +1,14 @@
-import { Inject } from "@asenajs/ioc";
-import { FlowStep, FlowStepBase, type KitInstances, KitNames } from "../../src/index.ts";
+import { Inject, Service } from "@asenajs/ioc";
+import { type KitInstances, KitNames, type StepContext } from "../../src/index.ts";
 import type { WaveInput } from "./types/cli.ts";
 
-@FlowStep({ name: "wave", description: "Prints the action word and the command that runs it." })
-export class WaveStep extends FlowStepBase {
+@Service()
+export class WaveStep {
   @Inject(KitNames.IO)
   private readonly io!: KitInstances[KitNames.IO];
 
-  public execute(state: WaveInput) {
-    this.io.out(`${this.command.program} ${this.command.name} ${state.action}`);
+  public execute(state: WaveInput, context: StepContext) {
+    this.io.out(`${context.command.program} ${context.command.name} ${state.action}`);
 
     return {};
   }

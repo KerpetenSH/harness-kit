@@ -13,7 +13,7 @@ export class OuterFlowWorkflow extends WorkflowBase<
   After<typeof OuterIndexFlowStep> & FlowResult,
   OuterFlowResult
 > {
-  protected finish(state: After<typeof OuterIndexFlowStep> & FlowResult): OuterFlowResult {
+  protected override finish(state: After<typeof OuterIndexFlowStep> & FlowResult): OuterFlowResult {
     return { outer: state.outer, indexed: state.indexed };
   }
 }

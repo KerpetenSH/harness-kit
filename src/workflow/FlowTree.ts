@@ -1,6 +1,6 @@
 import { getOwnTypedMetadata } from "@asenajs/ioc";
 import { KitKinds } from "../container/KitKinds.ts";
-import { flowStepSpec } from "./FlowStep.decorator.ts";
+import { kebabName } from "../harness-kit-utils.ts";
 import type { AnyRunnableFlow, FlowDescription, FlowNode, FlowPlace, TreeEntry } from "./types/flow.ts";
 import type { AnyWorkflowSpec, PartClass } from "./types/workflow.ts";
 import { workflowSpec } from "./Workflow.decorator.ts";
@@ -8,7 +8,7 @@ import { stepsToNodes } from "./workflow-utils.ts";
 
 /**
  * Inspects a workflow class (`steps` or `flow`) or runnable flow AST: prints an ASCII tree, generates a Mermaid
- * flowchart, and enumerates every `@FlowStep` and nested `@Workflow` with its exact place.
+ * flowchart, and enumerates every step class and nested `@Workflow` with its exact place.
  */
 export class FlowTree {
   private readonly target: PartClass | AnyRunnableFlow;
@@ -70,7 +70,7 @@ export class FlowTree {
         case "step": {
           const id = nextId("step");
           const nested = this.nestedSpec(node.part);
-          const baseName = nested !== undefined ? `${nested.name} (workflow)` : flowStepSpec(node.part).name;
+          const baseName = nested !== undefined ? `${nested.name} (workflow)` : kebabName(node.part.name, "Step");
           const label = node.asKey === undefined ? baseName : `${baseName} as ${node.asKey}`;
 
           lines.push(`  ${id}["${clean(label)}"]`);
@@ -159,7 +159,7 @@ export class FlowTree {
         }
         case "end": {
           const endId = nextId("end");
-          const label = node.part === undefined ? `end: ${node.label}` : `end: ${flowStepSpec(node.part).name}`;
+          const label = node.part === undefined ? `end: ${node.label}` : `end: ${kebabName(node.part.name, "Step")}`;
 
           lines.push(`  ${endId}(["${clean(label)}"])`);
           connectAll(incoming, endId);
@@ -300,10 +300,14 @@ export class FlowTree {
 
   private describeSpec(spec: AnyWorkflowSpec): FlowDescription {
     if (spec.flow !== undefined) {
-      return { name: spec.name, nodes: spec.flow.nodes, hasFinish: spec.flow.finishFn !== undefined };
+      return { name: spec.name ?? "workflow", nodes: spec.flow.nodes, hasFinish: spec.flow.finishFn !== undefined };
     }
 
-    return { name: spec.name, nodes: stepsToNodes(spec.steps), hasFinish: true };
+    if (spec.steps !== undefined) {
+      return { name: spec.name, nodes: stepsToNodes(spec.steps), hasFinish: true };
+    }
+
+    return { name: spec.name, nodes: [], hasFinish: true };
   }
 
   private rootEntry(): TreeEntry {
@@ -360,7 +364,7 @@ export class FlowTree {
           return result;
         }
 
-        const baseName = nested !== undefined ? `${nested.name} (workflow)` : flowStepSpec(node.part).name;
+        const baseName = nested !== undefined ? `${nested.name} (workflow)` : kebabName(node.part.name, "Step");
         const label = node.asKey === undefined ? baseName : `${baseName} (as ${node.asKey})`;
 
         return { label, children: [] };
@@ -392,7 +396,7 @@ export class FlowTree {
           })),
         };
       case "end": {
-        const label = node.part === undefined ? `end: ${node.label}` : `end: ${flowStepSpec(node.part).name}`;
+        const label = node.part === undefined ? `end: ${node.label}` : `end: ${kebabName(node.part.name, "Step")}`;
 
         return { label, children: [] };
       }

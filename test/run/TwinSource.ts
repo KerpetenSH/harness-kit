@@ -1,6 +1,6 @@
-import { RunService } from "../../src/index.ts";
+import { Scope, Service } from "@asenajs/ioc";
 
-@RunService("test:twin")
+@Service({ name: "test:twin", scope: Scope.PROTOTYPE })
 export class TwinSource {
   public static built = 0;
 

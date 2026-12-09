@@ -9,7 +9,7 @@ import type { EchoInput } from "./types/cli.ts";
   command: { name: "echo", usage: "", options: {} },
 })
 export class EchoTwinCommand extends WorkflowBase<EchoInput, After<typeof EchoStep>, number> {
-  protected finish(): number {
+  protected override finish(): number {
     return ExitCode.OK;
   }
 }

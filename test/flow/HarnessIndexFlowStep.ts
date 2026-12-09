@@ -1,10 +1,9 @@
-import { Inject } from "@asenajs/ioc";
-import { FlowStep, FlowStepBase } from "../../src/index.ts";
+import { Inject, Service } from "@asenajs/ioc";
 import { FlowSecretHarness } from "./FlowSecretHarness.ts";
 import type { GrantedInput } from "./types/flow.ts";
 
-@FlowStep({ name: "harness-flow", description: "Holds the flow secret harness." })
-export class HarnessIndexFlowStep extends FlowStepBase {
+@Service()
+export class HarnessIndexFlowStep {
   @Inject(FlowSecretHarness)
   private readonly harness!: FlowSecretHarness;
 

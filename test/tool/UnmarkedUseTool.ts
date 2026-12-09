@@ -8,6 +8,6 @@ export class UnmarkedUseTool {
   private readonly thing!: Unmarked;
 
   public execute(): unknown {
-    return { name: this.thing.capabilityName };
+    return { name: this.thing.constructor.name };
   }
 }

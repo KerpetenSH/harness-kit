@@ -14,11 +14,25 @@ export interface HarnessLogger {
 
 export type HarnessClass = abstract new (...args: never[]) => object;
 
+export interface HarnessDeclaration<Output = unknown> {
+  readonly name?: string;
+  readonly tools: readonly ToolClass[];
+  /**
+   * Optional explicit permission lock: when given, every permission used by the harness's tools must be listed and
+   * unused entries are refused. When omitted, permissions are derived from the tools' `@Use` capabilities.
+   */
+  readonly permissions?: readonly string[];
+  readonly output?: z.ZodType<Output>;
+  readonly finalizeRequest?: string;
+}
+
 export interface HarnessSpec {
   readonly name: string;
   readonly tools: readonly ToolClass[];
-  /** Every permission the harness's tools can use, optional uses included. */
-  readonly permissions: readonly string[];
+  /** Explicit permission list when declared; `undefined` when derived from tools. */
+  readonly permissions?: readonly string[];
+  readonly output?: z.ZodType;
+  readonly finalizeRequest?: string;
 }
 
 export interface HarnessOptions {

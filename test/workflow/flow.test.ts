@@ -16,6 +16,7 @@ import { BrokenRun } from "./flow/BrokenRun.ts";
 import { BrokenRunStep } from "./flow/BrokenRunStep.ts";
 import { BrokenTryWorkflow } from "./flow/BrokenTryWorkflow.ts";
 import { ChildFlowWorkflow } from "./flow/child/ChildFlowWorkflow.ts";
+import { DefinedFlowWorkflow } from "./flow/DefinedFlowWorkflow.ts";
 import { DoubleItemStep } from "./flow/DoubleItemStep.ts";
 import { EndedOnlyWorkflow } from "./flow/EndedOnlyWorkflow.ts";
 import { ExplodeStep } from "./flow/ExplodeStep.ts";
@@ -66,6 +67,7 @@ const COMPONENTS: readonly Class[] = [
   BrokenTryWorkflow,
   NestedParentWorkflow,
   EndedOnlyWorkflow,
+  DefinedFlowWorkflow,
 ];
 
 async function started(extra: readonly Class[] = []): Promise<IocApplication> {
@@ -92,10 +94,10 @@ async function failure(action: () => Promise<unknown>): Promise<unknown> {
 
 function probeFile(body: string): string {
   return [
+    'import { Service } from "@asenajs/ioc";',
     "import {",
-    "  FlowStep,",
-    "  FlowStepBase,",
     "  FlowWorkflowBase,",
+    "  type StepContext,",
     "  Workflow,",
     "  condition,",
     "  flow,",
@@ -139,7 +141,15 @@ describe("flow-v2 container workflows", () => {
     expect(await workflow.run({ flag: false })).toBe("NO");
   });
 
-  test("runs choose, parallel flat/scoped branches, and prepares @OnFlowStart + @Use safely", async () => {
+  test("executes a @Workflow defined via protected override define() and inline .step()", async () => {
+    const app = await started();
+    const workflow = await app.resolve(DefinedFlowWorkflow);
+
+    expect(workflow.name).toBe("defined-flow");
+    expect(await workflow.run({ kind: "std", amount: 7 })).toBe("std:14");
+  });
+
+  test("runs choose, parallel flat/scoped branches, and prepares @OnStart + @Use safely", async () => {
     const app = await started();
     const workflow = await app.resolve(ParallelWorkflow);
 
@@ -256,19 +266,19 @@ describe("flow-v2 compile-time checks", () => {
   test("refuses invalid flows, unnarrowed optionals, collisions, inexhaustive match, and mismatches", async () => {
     const errors = await typeErrors({
       "probe-missing.ts": probeFile(`
-        @FlowStep({ name: "a", description: "Needs x." })
-        class StepA extends FlowStepBase {
+        @Service()
+        class StepA {
           public execute(state: { readonly x: number }) { return { y: state.x + 1 }; }
         }
         export const badMissing = flow<{ readonly ok: boolean }>().step(StepA);
       `),
       "probe-unsure.ts": probeFile(`
-        @FlowStep({ name: "make", description: "Makes n." })
-        class MakeStep extends FlowStepBase {
+        @Service()
+        class MakeStep {
           public execute(_s: object) { return { n: 1 }; }
         }
-        @FlowStep({ name: "use-n", description: "Uses n." })
-        class UseNStep extends FlowStepBase {
+        @Service()
+        class UseNStep {
           public execute(s: { readonly n: number }) { return { out: s.n }; }
         }
         export const badUnsure = flow<{ readonly go: boolean }>()
@@ -276,16 +286,16 @@ describe("flow-v2 compile-time checks", () => {
           .step(UseNStep);
       `),
       "probe-dup.ts": probeFile(`
-        @FlowStep({ name: "dup", description: "Adds x again." })
-        class DupStep extends FlowStepBase {
+        @Service()
+        class DupStep {
           public execute(_s: object) { return { x: 2 }; }
         }
         export const badDup = flow<{ readonly x: number }>().step(DupStep);
       `),
       "probe-end-result.ts": probeFile(`
-        @FlowStep({ name: "e", description: "Ends with string." })
-        class EndStrStep extends FlowStepBase {
-          public execute(_s: object) { return this.end("bad"); }
+        @Service()
+        class EndStrStep {
+          public execute(_s: object, ctx: StepContext) { return ctx.end("bad"); }
         }
         export const badEnd = flow<object, number>().end(EndStrStep);
       `),
@@ -298,12 +308,12 @@ describe("flow-v2 compile-time checks", () => {
         export const badMatchKey = flow<{ readonly mode: string }>().match("mode", {});
       `),
       "probe-parallel-collide.ts": probeFile(`
-        @FlowStep({ name: "p1", description: "Adds k." })
-        class P1 extends FlowStepBase {
+        @Service()
+        class P1 {
           public execute(_s: object) { return { k: 1 }; }
         }
-        @FlowStep({ name: "p2", description: "Also adds k." })
-        class P2 extends FlowStepBase {
+        @Service()
+        class P2 {
           public execute(_s: object) { return { k: 2 }; }
         }
         export const badPar = flow<object>().parallel("par", {
@@ -312,8 +322,8 @@ describe("flow-v2 compile-time checks", () => {
         });
       `),
       "probe-fragment-missing.ts": probeFile(`
-        @FlowStep({ name: "fn", description: "Needs z." })
-        class FragNeedStep extends FlowStepBase {
+        @Service()
+        class FragNeedStep {
           public execute(s: { readonly z: string }) { return { out: s.z }; }
         }
         const frag = fragment<{ readonly z: string }>("f").step(FragNeedStep);
@@ -327,8 +337,8 @@ describe("flow-v2 compile-time checks", () => {
         }
       `),
       "probe-60-steps.ts": probeFile(`
-        @FlowStep({ name: "noop", description: "Adds nothing extra." })
-        class IncStep extends FlowStepBase {
+        @Service()
+        class IncStep {
           public execute(_s: object) { return {}; }
         }
         const s0 = flow<{ readonly start: number }, number>().derive("d0", () => ({ p0: 0 }));

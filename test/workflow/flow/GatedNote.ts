@@ -1,4 +1,4 @@
-import { Capability, CapabilityBase } from "../../../src/index.ts";
+import { Capability } from "../../../src/index.ts";
 
 @Capability({
   name: "gated-note",
@@ -6,7 +6,7 @@ import { Capability, CapabilityBase } from "../../../src/index.ts";
   scope: "run",
   permission: "flow:write",
 })
-export class GatedNote extends CapabilityBase {
+export class GatedNote {
   public format(tag: string): string {
     return `gated:${tag}`;
   }

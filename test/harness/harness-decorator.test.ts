@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Harness, harnessSpec } from "../../src/index.ts";
+import { Harness, harnessPermissions, harnessSpec, toolSpec } from "../../src/index.ts";
+import { InferredTool } from "../tool/InferredTool.ts";
 import { GrepTestHarness } from "./GrepTestHarness.ts";
 import { GroupTestHarness } from "./GroupTestHarness.ts";
+import { InferredHarness } from "./InferredHarness.ts";
 import { TestHarness } from "./TestHarness.ts";
 
 describe("@Harness", () => {
@@ -9,6 +11,14 @@ describe("@Harness", () => {
     expect(harnessSpec(GroupTestHarness).permissions).toEqual(["repo:read", "repo:search"]);
     expect(harnessSpec(GrepTestHarness).permissions).toEqual(["repo:search"]);
     expect(harnessSpec(TestHarness).permissions).toEqual([]);
+  });
+
+  test("derives name and permissions when omitted and carries output and finalizeRequest", () => {
+    expect(toolSpec(InferredTool).name).toBe("inferred");
+    expect(harnessSpec(InferredHarness).name).toBe("inferred");
+    expect(harnessSpec(InferredHarness).permissions).toBeUndefined();
+    expect(harnessSpec(InferredHarness).finalizeRequest).toBe("Finish now.");
+    expect(harnessPermissions(InferredHarness)).toEqual(["repo:search"]);
   });
 
   test("refuses a permission that is not lowercase words joined by colons", () => {
@@ -23,15 +33,12 @@ describe("@Harness", () => {
     expect(() => Harness(wrongType)).toThrow("harness bad lists the permission 1;");
   });
 
-  test("refuses a permission listed twice and a missing list", () => {
+  test("refuses a permission listed twice and allows omitting permissions", () => {
     expect(() => Harness({ name: "bad", tools: [], permissions: ["repo:read", "repo:search", "repo:read"] })).toThrow(
       "harness bad lists the permission repo:read twice",
     );
 
-    const missing = { name: "bad", tools: [] } as unknown as Parameters<typeof Harness>[0];
-
-    expect(() => Harness(missing)).toThrow("harness bad needs a permissions list");
-
+    expect(() => Harness({ name: "derived", tools: [] })).not.toThrow();
     expect(() => Harness({ name: "good", tools: [], permissions: ["repo:read", "repo:search"] })).not.toThrow();
   });
 });

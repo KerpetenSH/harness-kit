@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import type { StepContext } from "../../../src/index.ts";
 import type { BaseFlowInput } from "../types/flow.ts";
 
-@FlowStep({ name: "abort", description: "Always ends the workflow immediately with an aborted summary." })
-export class AbortStep extends FlowStepBase {
-  public execute(_state: BaseFlowInput) {
-    return this.end({ summary: "aborted" });
+@Service()
+export class AbortStep {
+  public execute(_state: BaseFlowInput, context: StepContext) {
+    return context.end({ summary: "aborted" });
   }
 }

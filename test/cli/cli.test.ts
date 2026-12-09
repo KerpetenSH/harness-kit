@@ -1,26 +1,34 @@
 import { describe, expect, test } from "bun:test";
-import { type Class, IocApplication } from "@asenajs/ioc";
-import { cliSpec, ExitCode, KitNames, PermissionGroupSet, Workflow, WorkflowRegistry } from "../../src/index.ts";
-import { errorChain, quietLogger } from "../harness-kit-utils.ts";
-import { DemoCli } from "./DemoCli.ts";
+import type { Class } from "@asenajs/ioc";
+import {
+  type CliCommandEntry,
+  createCli,
+  ExitCode,
+  HarnessApplication,
+  PermissionGroupSet,
+  Workflow,
+} from "../../src/index.ts";
+import { quietLogger } from "../harness-kit-utils.ts";
 import { EchoCommand } from "./EchoCommand.ts";
 import { EchoStep } from "./EchoStep.ts";
 import { EchoTwinCommand } from "./EchoTwinCommand.ts";
-import { OtherCli } from "./OtherCli.ts";
-import { PlainCli } from "./PlainCli.ts";
 import { PlainWorkflow } from "./PlainWorkflow.ts";
-import { TwinCli } from "./TwinCli.ts";
 import { WaveCommand } from "./WaveCommand.ts";
 import { WaveStep } from "./WaveStep.ts";
 
-const COMPONENTS: readonly Class[] = [WorkflowRegistry, DemoCli, EchoCommand, EchoStep, WaveCommand, WaveStep];
+const COMPONENTS: readonly Class[] = [EchoCommand, EchoStep, WaveCommand, WaveStep];
 
-async function started(components: readonly Class[], out: string[] = [], err: string[] = []): Promise<IocApplication> {
+async function started(
+  components: readonly Class[],
+  out: string[] = [],
+  err: string[] = [],
+): Promise<HarnessApplication> {
   const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) };
 
-  const app = await IocApplication.create({
-    components: [...components],
-    instances: { [KitNames.IO]: io, [KitNames.PERMISSION_GROUPS]: new PermissionGroupSet({}) },
+  const app = await HarnessApplication.create({
+    components,
+    io,
+    permissionGroups: new PermissionGroupSet({}),
     logger: quietLogger(),
   });
 
@@ -29,23 +37,20 @@ async function started(components: readonly Class[], out: string[] = [], err: st
   return app;
 }
 
-async function startFailure(components: readonly Class[]): Promise<readonly string[]> {
-  try {
-    await started(components);
-  } catch (error) {
-    return errorChain(error);
-  }
-
-  throw new Error("the start did not fail");
-}
-
 async function run(...argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
   const app = await started(COMPONENTS, out, err);
 
   try {
-    const code = await (await app.resolve(DemoCli)).run(argv);
+    const cli = await createCli({
+      name: "demo",
+      version: "9.8.7",
+      app,
+      commands: [EchoCommand, WaveCommand],
+    });
+
+    const code = await cli.run(argv);
 
     return { code, out, err };
   } finally {
@@ -66,12 +71,26 @@ const USAGE = [
   "echo volume: at most one of --loud, --quiet; --quiet when none is given",
 ].join("\n");
 
-describe("@CLI and CliBase", () => {
-  test("@CLI holds the name, the version and the commands", () => {
-    expect(cliSpec(DemoCli)).toMatchObject({ name: "demo", version: "9.8.7" });
+describe("createCli and Cli", () => {
+  test("creates a CLI with name, version and commands", async () => {
+    const app = await started(COMPONENTS);
+
+    try {
+      const cli = await createCli({
+        name: "demo",
+        version: "9.8.7",
+        app,
+        commands: [EchoCommand, WaveCommand],
+      });
+
+      expect(cli.name).toBe("demo");
+      expect(cli.version).toBe("9.8.7");
+    } finally {
+      await app.stop();
+    }
   });
 
-  test("help and version come from the @CLI spec", async () => {
+  test("help and version come from the createCli options", async () => {
     expect(await run("--help")).toEqual({ code: ExitCode.OK, out: [USAGE], err: [] });
     expect(await run("-h")).toEqual({ code: ExitCode.OK, out: [USAGE], err: [] });
     expect(await run("help")).toEqual({ code: ExitCode.OK, out: [USAGE], err: [] });
@@ -106,6 +125,32 @@ describe("@CLI and CliBase", () => {
     });
   });
 
+  test("supports plain non-workflow commands directly in createCli", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const app = await started(COMPONENTS, out, err);
+
+    try {
+      const ping: CliCommandEntry = {
+        name: "ping",
+        description: "Prints pong.",
+        run: (_args, io) => {
+          io.out("pong");
+
+          return ExitCode.OK;
+        },
+      };
+
+      const cli = await createCli({ name: "demo", version: "1.0.0", app, commands: [ping] });
+
+      expect(await cli.run(["ping"])).toBe(ExitCode.OK);
+      expect(out).toEqual(["pong"]);
+      expect(err).toEqual([]);
+    } finally {
+      await app.stop();
+    }
+  });
+
   test("an unknown command or a bad argument is a usage error named after the program", async () => {
     expect(await run("nope")).toEqual({ code: ExitCode.USAGE, out: [], err: ['demo: unknown command "nope"', USAGE] });
     expect(await run("echo")).toEqual({ code: ExitCode.USAGE, out: [], err: ["demo echo: --text is required", USAGE] });
@@ -118,41 +163,65 @@ describe("@CLI and CliBase", () => {
   test("a flow step that reads its command outside a command throws, naming the flow step", async () => {
     const app = await started(COMPONENTS);
 
-    expect(await (await app.resolve(EchoCommand)).run({ text: "quiet" })).toBe(ExitCode.OK);
+    try {
+      expect(await (await app.resolve(EchoCommand)).run({ text: "quiet" })).toBe(ExitCode.OK);
 
-    await expect((await app.resolve(EchoCommand)).run({ text: "fail" })).rejects.toThrow(
-      "the flow step echo read its command outside a command; a CLI runs a workflow with a command",
-    );
-
-    await app.stop();
+      await expect((await app.resolve(EchoCommand)).run({ text: "fail" })).rejects.toThrow(
+        "the flow step echo read its command outside a command; a CLI runs a workflow with a command",
+      );
+    } finally {
+      await app.stop();
+    }
   });
 
-  test("a command the CLI lists that is not registered in the container stops the start", async () => {
-    expect(await startFailure([WorkflowRegistry, DemoCli, WaveCommand, WaveStep, EchoStep])).toEqual([
-      "@OnStart hook 'DemoCli.bindCommands()' failed",
-      "the CLI demo lists EchoCommand, which is not registered in the container",
-    ]);
+  test("a command the CLI lists that is not registered in the container fails createCli", async () => {
+    const app = await started([WaveCommand, WaveStep, EchoStep]);
+
+    try {
+      await expect(
+        createCli({ name: "demo", version: "9.8.7", app, commands: [EchoCommand, WaveCommand] }),
+      ).rejects.toThrow("the CLI demo lists EchoCommand, which is not registered in the container");
+    } finally {
+      await app.stop();
+    }
   });
 
-  test("a workflow listed by two CLIs stops the start", async () => {
-    expect(await startFailure([...COMPONENTS, OtherCli])).toEqual([
-      "@OnStart hook 'DemoCli.bindCommands()' failed",
-      "the workflow echo is listed by two CLIs, other and demo",
-    ]);
+  test("a workflow listed by two CLIs fails createCli", async () => {
+    const app = await started(COMPONENTS);
+
+    try {
+      await createCli({ name: "other", version: "1.0.0", app, commands: [EchoCommand] });
+
+      await expect(createCli({ name: "demo", version: "9.8.7", app, commands: [EchoCommand] })).rejects.toThrow(
+        "the workflow echo is listed by two CLIs, other and demo",
+      );
+    } finally {
+      await app.stop();
+    }
   });
 
-  test("a workflow without a command listed by a CLI stops the start", async () => {
-    expect(await startFailure([WorkflowRegistry, PlainCli, PlainWorkflow, EchoStep])).toEqual([
-      "@OnStart hook 'PlainCli.bindCommands()' failed",
-      "the CLI plain lists the workflow plain, which has no command in its @Workflow spec",
-    ]);
+  test("a workflow without a command listed by a CLI fails createCli", async () => {
+    const app = await started([PlainWorkflow, EchoStep]);
+
+    try {
+      await expect(createCli({ name: "plain", version: "1.0.0", app, commands: [PlainWorkflow] })).rejects.toThrow(
+        "the CLI plain lists the workflow plain, which has no command in its @Workflow spec",
+      );
+    } finally {
+      await app.stop();
+    }
   });
 
-  test("two listed workflows with one command name stop the start", async () => {
-    expect(await startFailure([WorkflowRegistry, TwinCli, EchoCommand, EchoTwinCommand, EchoStep])).toEqual([
-      "@OnStart hook 'TwinCli.bindCommands()' failed",
-      "the CLI twin lists two commands named echo",
-    ]);
+  test("two listed workflows with one command name fail createCli", async () => {
+    const app = await started([EchoCommand, EchoTwinCommand, EchoStep]);
+
+    try {
+      await expect(
+        createCli({ name: "twin", version: "1.0.0", app, commands: [EchoCommand, EchoTwinCommand] }),
+      ).rejects.toThrow("the CLI twin lists two commands named echo");
+    } finally {
+      await app.stop();
+    }
   });
 
   test("a flag of the oneOf group that has the name of an option is refused when the workflow is marked", () => {
@@ -175,9 +244,5 @@ describe("@CLI and CliBase", () => {
     expect(() => new PlainWorkflow().commandInput({} as never)).toThrow(
       "the workflow plain does not turn a command line into its input; it overrides commandInput",
     );
-  });
-
-  test("a class not marked with @CLI has no spec", () => {
-    expect(() => cliSpec(EchoCommand)).toThrow("the class is not marked with @CLI");
   });
 });

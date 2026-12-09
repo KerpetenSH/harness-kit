@@ -13,38 +13,13 @@ import type { RunClass } from "../run/types/run.ts";
 import { HarnessWiring } from "../wiring/HarnessWiring.ts";
 import type { OptionalGap } from "../wiring/types/wiring.ts";
 import { FlowRunner } from "./FlowRunner.ts";
+import type { CompleteRunnableFlow } from "./types/flow.ts";
 import type { AnyWorkflowSpec, PartClass, PartRegistry, RunningPart } from "./types/workflow.ts";
 import { workflowSpec } from "./Workflow.decorator.ts";
 import { notPlainObject, stepsToNodes } from "./workflow-utils.ts";
 
 /**
- * A workflow of flow steps over one shared state, a container singleton. `run` starts with the input, executes its
- * declared `steps` or `flow` graph, and builds the result with `finish`; a flow step that returns `this.end(result)`
- * or a branch ending with `.end(...)` ends the run with that result. A workflow is itself a flow step: used in another
- * workflow, it runs to its own result and the fields of that result join the outer state, while its inner state stays
- * hidden. Its flow steps are given once with `bind`, by the kit's `WorkflowRegistry` when the container starts.
- *
- * The state is a plain record: it keeps the own fields of the input and of what each flow step returns, and no getter
- * or method of a class. So the input and what a flow step returns are plain objects, written with `{}` or made without
- * a prototype. `run` throws on any other input, an instance of a class or an array, before anything of the run starts
- * and without asking `rescue`. A flow step that returns one, or a nested workflow whose result is one without `{ as }`,
- * ends the workflow with an error, which `rescue` gets as any error of a flow step.
- *
- * `run` opens a run when none is open: its grant is that of the permission group `group` names, every permission when
- * it names none, and the container builds its run components.
- * Inside an open run, as a flow step of another workflow or called from a flow step, it joins that run. Either way the
- * run's grant is checked first against the harnesses the workflow reaches, and only those: a grant that misses a
- * permission one of them cannot run without ends the workflow with a `PermissionGroupError`, before anything of the run
- * is built. Then `admit` runs, the input joins the run's values, and the run builds the run components marked with
- * `@OnFlowStart` that the workflow reaches and runs their hooks, before the first flow step. A hook that throws ends the
- * workflow with its error. Before each flow step the run makes ready what the flow step takes with `@Use`.
- *
- * A run component that cannot be built ends the workflow: after the flow step that needed it, `run` throws the build's
- * error as it is, also when the flow step caught it or threw another error on its account.
- *
- * A workflow whose spec has a `command` is a command: a CLI that lists it parses the command line by that spec, turns
- * it into the input with `commandInput`, runs the workflow and exits with its result. A workflow without one is
- * internal: it runs only as a flow step of another workflow or called from one.
+ * A workflow of flow steps or a `flow(...)` graph over one shared state, a container singleton.
  */
 export abstract class WorkflowBase<Input extends object, State extends Input, Result> {
   public readonly spec: AnyWorkflowSpec;
@@ -58,12 +33,14 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
 
   private parts: PartRegistry | undefined;
 
+  private definedFlow: CompleteRunnableFlow | undefined;
+
   private program: string | undefined;
 
   public constructor() {
     this.spec = workflowSpec(new.target);
 
-    this.name = this.spec.name;
+    this.name = this.spec.name ?? new.target.name;
   }
 
   /** The command that is running this workflow; read outside a command, it throws. */
@@ -71,7 +48,43 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
     return CommandCall.current(`the workflow ${this.name}`);
   }
 
-  protected abstract finish(state: State): Result | Promise<Result>;
+  /** Optional flow builder hook when neither `steps` nor `flow` is passed to `@Workflow`. */
+  protected define(): CompleteRunnableFlow | undefined {
+    return undefined;
+  }
+
+  /** Returns the `flow(...)` graph declared in `@Workflow({ flow })` or returned by `define()`, if any. */
+  public resolvedFlow(): CompleteRunnableFlow | undefined {
+    if (this.spec.flow !== undefined) return this.spec.flow as CompleteRunnableFlow;
+
+    if (this.definedFlow !== undefined) return this.definedFlow;
+
+    if (this.spec.steps !== undefined) return undefined;
+
+    const built = this.define();
+
+    if (built === undefined) {
+      throw new Error(`the workflow ${this.name} has neither steps, flow, nor a define() method returning a flow`);
+    }
+
+    this.definedFlow = built;
+
+    return built;
+  }
+
+  protected finish(state: State): Result | Promise<Result> {
+    const activeFlow = this.resolvedFlow();
+
+    if (activeFlow === undefined) {
+      throw new Error(`the workflow ${this.name} must implement finish(state)`);
+    }
+
+    if (activeFlow.finishFn === undefined) {
+      throw new Error(`every path of the workflow ${this.name} ends in a branch; finish cannot run`);
+    }
+
+    return activeFlow.finishFn(state as object) as Result | Promise<Result>;
+  }
 
   public bind(parts: PartRegistry | readonly RunningPart[]): void {
     if (this.parts !== undefined) throw new Error(`the workflow ${this.name} already has its flow steps`);
@@ -181,17 +194,12 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
 
   /**
    * Runs once the grant of the run gives every permission the workflow's harnesses cannot run without, whether the
-   * workflow opened the run or joined it, before anything of the run is built. `gaps` are the optional uses of those
-   * harnesses' tools that the grant does not give. It does nothing by default; a workflow overrides it to report the
-   * gaps, or to refuse a grant for a reason of its own by throwing.
+   * workflow opened the run or joined it, before anything of the run is built.
    */
   protected admit(_input: Input, _grant: PermissionGrant, _gaps: readonly OptionalGap[]): void {}
 
   /**
-   * Turns an error that ends the workflow into its result: one of `grant`, of the check of the run's grant, of
-   * `admit`, of the run's flow start, of a flow step or of `finish`. `state` is the state when the error came: the input
-   * and what the flow steps before added. It throws the error by default. A run whose build failed stays failed, so a
-   * workflow around this one still ends with that error.
+   * Turns an error that ends the workflow into its result. It throws the error by default.
    */
   protected rescue(error: unknown, _state: NoInfer<Input & Partial<State>>): Result | Promise<Result> {
     throw error;
@@ -206,10 +214,10 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
 
       this.admit(input, run.grant, HarnessWiring.admit(plan.harnesses(workflow, run), run.grant));
       run.join(input);
+      run.startFlow();
 
-      await run.startFlow(plan.reached(workflow, run));
-
-      const nodes = this.spec.flow !== undefined ? this.spec.flow.nodes : stepsToNodes(this.spec.steps);
+      const activeFlow = this.resolvedFlow();
+      const nodes = activeFlow !== undefined ? activeFlow.nodes : stepsToNodes(this.spec.steps ?? []);
 
       return await runner.execute(nodes, (state) => this.finish(state as State));
     } catch (error) {

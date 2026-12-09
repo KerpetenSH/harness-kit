@@ -1,17 +1,17 @@
-import { Inject } from "@asenajs/ioc";
-import { FlowStep, FlowStepBase } from "../../src/index.ts";
+import { Inject, Service } from "@asenajs/ioc";
+import type { StepContext } from "../../src/index.ts";
 import { OrderBook } from "./OrderBook.ts";
 import type { OrderInput } from "./types/workflow.ts";
 
-@FlowStep({ name: "items", description: "Counts the items of the order and ends an empty order." })
-export class ItemsStep extends FlowStepBase {
+@Service()
+export class ItemsStep {
   @Inject(OrderBook)
   private readonly book!: OrderBook;
 
-  public async execute(state: OrderInput) {
-    this.book.ran.push(this.name);
+  public async execute(state: OrderInput, context: StepContext) {
+    this.book.ran.push("items");
 
-    if (state.items.length === 0) return this.end({ total: 0, note: "empty" });
+    if (state.items.length === 0) return context.end({ total: 0, note: "empty" });
 
     return { count: state.items.length };
   }

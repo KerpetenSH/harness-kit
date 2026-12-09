@@ -1,8 +1,7 @@
-import { OnStart } from "@asenajs/ioc";
-import { RunService } from "../../src/index.ts";
+import { OnStart, Scope, Service } from "@asenajs/ioc";
 import { BuildOrder } from "./BuildOrder.ts";
 
-@RunService("test:leaf")
+@Service({ name: "test:leaf", scope: Scope.PROTOTYPE })
 export class LeafService {
   @OnStart()
   public async done(): Promise<void> {

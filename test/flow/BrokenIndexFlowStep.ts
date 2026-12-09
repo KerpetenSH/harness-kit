@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase, Use } from "../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../src/index.ts";
 import { BrokenFlowSource } from "./BrokenFlowSource.ts";
 import { FlowLog } from "./FlowLog.ts";
 
-@FlowStep({ name: "broken-flow", description: "Takes the broken flow source." })
-export class BrokenIndexFlowStep extends FlowStepBase {
+@Service()
+export class BrokenIndexFlowStep {
   @Use(BrokenFlowSource)
   private readonly source!: BrokenFlowSource;
 

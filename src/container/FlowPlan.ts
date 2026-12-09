@@ -3,7 +3,6 @@ import { CapabilityUses } from "../capability/CapabilityUses.ts";
 import { harnessSpec } from "../harness/Harness.decorator.ts";
 import type { HarnessClass } from "../harness/types/harness.ts";
 import { UnmarkedClassError } from "../metadata/UnmarkedClassError.ts";
-import { FlowHooks } from "../run/FlowHooks.ts";
 import type { Run } from "../run/Run.ts";
 import type { RunClass } from "../run/types/run.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
@@ -13,12 +12,9 @@ import type { FlowEdge } from "./types/container.ts";
 
 /**
  * What each workflow of a container reaches when it starts, worked out once when the container starts. From the
- * workflow's own flow steps it follows `@Use` and `@Inject`, a harness to its tools and every class to what it takes in
- * turn; it stops at a workflow, which reaches its own when it starts. A tool's `@Use` is followed only when the run's
- * grant gives the capability's permission, so `reached` and `harnesses` take the run. A class that is not registered
- * is left to the check that owns it, which stops the start.
- *
- * It also finds every class of the container marked with `@OnFlowStart` that is no run component.
+ * workflow's own flow steps and `@Inject`/`@Use` fields it follows `@Use` and `@Inject`, a harness to its tools and
+ * every class to what it takes in turn; it stops at a nested workflow, which reaches its own when it starts. A tool's
+ * `@Use` is followed only when the run's grant gives the capability's permission.
  */
 export class FlowPlan {
   private static readonly PLANS = new WeakMap<Container, FlowPlan>();
@@ -26,20 +22,19 @@ export class FlowPlan {
   private readonly container: Container;
   private readonly roots = new Map<RunClass, readonly RunClass[]>();
   private readonly edges = new Map<RunClass, readonly FlowEdge[]>();
-  private readonly order: readonly RunClass[];
 
   public constructor(container: Container, workflows: ReadonlyMap<RunClass, readonly RunClass[]>) {
     this.container = container;
 
     for (const [workflow, steps] of workflows) {
-      const roots = steps.filter((step) => !FlowPlan.isWorkflow(step)).map((step) => this.registered(step));
+      const ownEdges = this.directDependencies(workflow).filter((dep) => !FlowPlan.isWorkflow(dep));
+      const stepRoots = steps.filter((step) => !FlowPlan.isWorkflow(step)).map((step) => this.registered(step));
+      const roots = [...new Set([...stepRoots, ...ownEdges])];
 
       this.roots.set(workflow, roots);
 
       for (const root of roots) this.walk(root);
     }
-
-    this.order = this.dependenciesFirst();
   }
 
   /** The plan of the container; a container whose `WorkflowRegistry` did not start has none, and that throws. */
@@ -55,27 +50,6 @@ export class FlowPlan {
 
   public static keep(container: Container, plan: FlowPlan): void {
     FlowPlan.PLANS.set(container, plan);
-  }
-
-  /** One problem for each method of the container's classes marked with `@OnFlowStart` on a class that is no run component. */
-  public static misplacedHooks(container: Container): readonly string[] {
-    const problems: string[] = [];
-
-    for (const entry of Object.values(container.services)) {
-      for (const service of [entry].flat()) {
-        const target = service.Class;
-
-        if (getOwnTypedMetadata<boolean>(KitKinds.RUN, target) === true) continue;
-
-        for (const hook of FlowHooks.of(target)) {
-          problems.push(
-            `${target.name}.${String(hook.method)} is marked with @OnFlowStart, but ${target.name} is no run component; only a capability with scope "run" or a @RunService has flow start hooks`,
-          );
-        }
-      }
-    }
-
-    return problems;
   }
 
   private static isWorkflow(target: object): boolean {
@@ -109,18 +83,8 @@ export class FlowPlan {
   }
 
   /**
-   * The run components marked with `@OnFlowStart` that `workflow` reaches in `run`, each after the marked components it
-   * takes with `@Use`, directly or through others.
-   */
-  public reached(workflow: RunClass, run: Run): readonly RunClass[] {
-    const seen = this.seen(workflow, run);
-
-    return this.order.filter((target) => seen.has(target));
-  }
-
-  /**
-   * The harnesses `workflow` reaches in `run`, sorted by harness name: the ones its own flow steps can call. The harnesses
-   * of a workflow it lists or calls are that workflow's.
+   * The harnesses `workflow` reaches in `run`, sorted by harness name: the ones its own flow steps can call. The
+   * harnesses of a nested workflow are that workflow's.
    */
   public harnesses(workflow: RunClass, run: Run): readonly HarnessClass[] {
     const named: [string, HarnessClass][] = [];
@@ -161,9 +125,33 @@ export class FlowPlan {
 
   private registered(target: RunClass): RunClass {
     const name = registeredName(this.container, target);
-    const entry = name === undefined ? undefined : this.container.services[name];
+
+    if (name === undefined || this.container.isOverridden(name)) return target;
+
+    const entry = this.container.services[name];
 
     return entry === undefined || Array.isArray(entry) ? target : entry.Class;
+  }
+
+  private directDependencies(owner: RunClass): readonly RunClass[] {
+    const targets: RunClass[] = [];
+
+    for (const use of CapabilityUses.of(owner)) targets.push(this.registered(use.capability));
+
+    const injected = getChainedTypedMetadata<Record<string, string | undefined>>(
+      ComponentConstants.DependencyKey,
+      owner,
+    );
+
+    for (const name of Object.values(injected)) {
+      if (name === undefined || this.container.isOverridden(name)) continue;
+
+      const entry = this.container.services[name];
+
+      for (const service of entry === undefined ? [] : [entry].flat()) targets.push(service.Class);
+    }
+
+    return targets;
   }
 
   private walk(start: RunClass): void {
@@ -195,7 +183,9 @@ export class FlowPlan {
     );
 
     for (const name of Object.values(injected)) {
-      const entry = name === undefined ? undefined : this.container.services[name];
+      if (name === undefined || this.container.isOverridden(name)) continue;
+
+      const entry = this.container.services[name];
 
       for (const service of entry === undefined ? [] : [entry].flat())
         edges.push({ target: service.Class, gate: undefined });
@@ -204,24 +194,5 @@ export class FlowPlan {
     for (const tool of FlowPlan.tools(owner)) edges.push({ target: this.registered(tool), gate: undefined });
 
     return edges;
-  }
-
-  private dependenciesFirst(): readonly RunClass[] {
-    const order: RunClass[] = [];
-    const done = new Set<RunClass>();
-
-    const visit = (target: RunClass): void => {
-      if (done.has(target)) return;
-
-      done.add(target);
-
-      for (const use of CapabilityUses.of(target)) visit(this.registered(use.capability));
-
-      if (FlowHooks.marks(target)) order.push(target);
-    };
-
-    for (const target of this.edges.keys()) visit(target);
-
-    return order;
   }
 }

@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase, Use } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../../src/index.ts";
 import type { ItemInput } from "../types/flow.ts";
 import { FlowCounter } from "./FlowCounter.ts";
 
-@FlowStep({ name: "double-item", description: "Doubles a single item concurrently inside forEach." })
-export class DoubleItemStep extends FlowStepBase {
+@Service()
+export class DoubleItemStep {
   @Use(FlowCounter)
   private readonly counter!: FlowCounter;
 

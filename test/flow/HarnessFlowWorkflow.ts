@@ -17,7 +17,7 @@ export class HarnessFlowWorkflow extends WorkflowBase<GrantedInput, After<typeof
     for (const gap of gaps) FlowLog.events.push(`gap ${gap.harness} ${gap.tool} ${gap.capability} ${gap.permission}`);
   }
 
-  protected finish(state: After<typeof HarnessIndexFlowStep>): string {
+  protected override finish(state: After<typeof HarnessIndexFlowStep>): string {
     return state.harness;
   }
 }

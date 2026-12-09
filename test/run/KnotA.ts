@@ -1,8 +1,9 @@
-import { RunService, Use } from "../../src/index.ts";
+import { Scope, Service } from "@asenajs/ioc";
+import { Use } from "../../src/index.ts";
 import { KnotB } from "./KnotB.ts";
 import { LeafService } from "./LeafService.ts";
 
-@RunService("test:knot-a")
+@Service({ name: "test:knot-a", scope: Scope.PROTOTYPE })
 export class KnotA {
   @Use(LeafService)
   public readonly leaf!: LeafService;

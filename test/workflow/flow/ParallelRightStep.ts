@@ -1,9 +1,10 @@
-import { FlowStep, FlowStepBase, Use } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
+import { Use } from "../../../src/index.ts";
 import type { ParallelInput } from "../types/flow.ts";
 import { FlowCounter } from "./FlowCounter.ts";
 
-@FlowStep({ name: "parallel-right", description: "Produces the right parallel branch output." })
-export class ParallelRightStep extends FlowStepBase {
+@Service()
+export class ParallelRightStep {
   @Use(FlowCounter)
   private readonly counter!: FlowCounter;
 

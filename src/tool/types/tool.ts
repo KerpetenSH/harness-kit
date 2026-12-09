@@ -2,13 +2,14 @@ import type { z } from "zod";
 import type { CapabilityUse } from "../../capability/types/capability.ts";
 
 export interface ToolDeclaration<S extends z.ZodType = z.ZodType> {
-  readonly name: string;
+  readonly name?: string;
   readonly description: string;
   readonly input: S;
 }
 
 /** A tool's declaration and the capabilities its `@Use` fields use, base class fields first. */
 export interface ToolSpec<S extends z.ZodType = z.ZodType> extends ToolDeclaration<S> {
+  readonly name: string;
   readonly uses: readonly CapabilityUse[];
 }
 

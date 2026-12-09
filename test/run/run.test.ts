@@ -7,7 +7,8 @@ import {
   Run,
   RunGuard,
   RunScope,
-  RunValue,
+  runKey,
+  StepContext,
   Toolbox,
   type ToolOutcome,
   toolSpec,
@@ -161,14 +162,23 @@ describe("a run component", () => {
     expect(counted.label).toBe("warm");
   });
 
-  test("a @RunValue field with a symbol key gets its getter under that key", () => {
+  test("a @Use(runKey) field with a symbol key gets its getter under that key", () => {
     const key = Symbol("repo");
 
-    RunValue("repo")(SymbolOwner.prototype, key);
+    Use(runKey<string>("repo"))(SymbolOwner.prototype, key);
 
     expect(Object.getOwnPropertyDescriptor(SymbolOwner.prototype, key)?.get).toBeFunction();
     expect(Object.getOwnPropertyNames(SymbolOwner.prototype)).not.toContain("Symbol(repo)");
     expect(() => Reflect.get(new SymbolOwner(), key)).toThrow('SymbolOwner.Symbol(repo) reads the run value "repo"');
+  });
+
+  test("run.get(runKey) returns the typed run value or throws when absent", () => {
+    const labelKey = runKey<string>("label");
+    const missingKey = runKey<string>("missing");
+    const run = opened({ label: "typed-val" });
+
+    expect(run.get(labelKey)).toBe("typed-val");
+    expect(() => run.get(missingKey)).toThrow('the run does not have the run value "missing"');
   });
 
   test("a @RunValue the run does not have throws an error that names the class, the field and the key", async () => {
@@ -320,15 +330,15 @@ describe("a singleton capability taken with @Use", () => {
 });
 
 describe("a flow step", () => {
-  test("reads the run it is running in; outside a run that read throws, naming the flow step", () => {
+  test("reads the run and command from StepContext; outside a command that read throws, naming the flow step", () => {
     const step = new GrantStep();
+    const run = opened({ label: "a" }, SEARCH_ONLY);
+    const context = new StepContext("grant", run);
 
-    expect(RunScope.enter(opened({ label: "a" }, SEARCH_ONLY), () => step.execute({ label: "a" }))).toEqual({
-      group: "search-only",
-    });
+    expect(step.execute({ label: "a" }, context)).toEqual({ group: "search-only" });
 
-    expect(() => step.execute({ label: "a" })).toThrow(
-      "the flow step grant read its run outside a run; a flow step reads it only while it executes",
+    expect(() => context.command).toThrow(
+      "the flow step grant read its command outside a command; a CLI runs a workflow with a command",
     );
   });
 });

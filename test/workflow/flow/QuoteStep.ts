@@ -1,8 +1,8 @@
-import { FlowStep, FlowStepBase } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
 import type { PriceInput } from "../types/flow.ts";
 
-@FlowStep({ name: "quote", description: "Computes an initial quote from the amount." })
-export class QuoteStep extends FlowStepBase {
+@Service()
+export class QuoteStep {
   public execute(state: PriceInput) {
     return { quoted: state.amount * 2 };
   }

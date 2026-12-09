@@ -1,16 +1,12 @@
-import { Inject } from "@asenajs/ioc";
+import { Inject, Service } from "@asenajs/ioc";
 import type { LlmAdapter } from "../../src/index.ts";
-import { FlowStep, FlowStepBase } from "../../src/index.ts";
 import { limits, log } from "../harness-kit-utils.ts";
 import { BrokenReadHarness } from "./BrokenReadHarness.ts";
 import type { BrokenRunInput } from "./types/run.ts";
 
 /** Runs the broken-read harness once per model, all at the same time, and keeps every error instead of throwing it. */
-@FlowStep({
-  name: "swallowing",
-  description: "Runs the broken-read harness in parallel and keeps every error it throws.",
-})
-export class SwallowingStep extends FlowStepBase {
+@Service()
+export class SwallowingStep {
   public static readonly caught: unknown[] = [];
 
   @Inject(BrokenReadHarness)

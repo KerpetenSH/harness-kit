@@ -1,8 +1,8 @@
-import { FlowStep, FlowStepBase } from "../../../src/index.ts";
+import { Service } from "@asenajs/ioc";
 import type { QuotedOutput } from "../types/flow.ts";
 
-@FlowStep({ name: "explode", description: "Throws an error while inspecting prior state." })
-export class ExplodeStep extends FlowStepBase {
+@Service()
+export class ExplodeStep {
   public execute(state: QuotedOutput) {
     if (state.quoted >= Number.NEGATIVE_INFINITY) throw new Error(`boom:${state.quoted}`);
 
