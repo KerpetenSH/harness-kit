@@ -27,6 +27,7 @@ import { SecondStampHarness } from "../harness/SecondStampHarness.ts";
 import { StampHarness } from "../harness/StampHarness.ts";
 import { log, mockClient, quietLogger } from "../harness-kit-utils.ts";
 import { StampTool } from "../tool/StampTool.ts";
+import { RegistryReader } from "./RegistryReader.ts";
 
 const groups = new PermissionGroupSet({ marked: ["marker:read"], searching: ["marker:read", "repo:search"] });
 const PROGRAM = [StampHarness, SecondStampHarness, StampTool, Marker, SearchCapability];
@@ -163,6 +164,21 @@ describe("a program on the kit", () => {
       const summary = await workflow.run({ path: "ignored.txt", llm: mock.client, log });
 
       expect(summary).toBe("from-override");
+    } finally {
+      await app.stop();
+    }
+  });
+
+  test("discoverComponents skips internal kit parts injected by application components", async () => {
+    const app = await HarnessApplication.create({ entries: [RegistryReader], logger: quietLogger() });
+
+    await app.start();
+
+    try {
+      const reader = await app.resolve(RegistryReader);
+
+      expect(reader.capabilities).toBeInstanceOf(CapabilityRegistry);
+      expect(reader.harnesses).toBeInstanceOf(HarnessRegistry);
     } finally {
       await app.stop();
     }

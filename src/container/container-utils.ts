@@ -86,6 +86,17 @@ function resolveOverrideMap(
   return mapped;
 }
 
+function isKitPart(target: Class): boolean {
+  const name = getOwnTypedMetadata<string>(ComponentConstants.NameKey, target);
+
+  return (
+    name === "harness-kit:run-guard" ||
+    name === "harness-kit:harness-registry" ||
+    name === "harness-kit:workflow-registry" ||
+    name === "harness-kit:capability-registry"
+  );
+}
+
 /**
  * Walks `roots` through `@Workflow` flow trees, `@Harness` tools, `@Use` capabilities, and `@Inject` class
  * dependencies, returning all reachable decorated classes in discovery order.
@@ -142,7 +153,7 @@ export function discoverComponents(roots: readonly Class[]): readonly Class[] {
     );
 
     for (const dep of Object.values(deps)) {
-      if (dep !== undefined && !visited.has(dep)) queue.push(dep);
+      if (dep !== undefined && !isKitPart(dep) && !visited.has(dep)) queue.push(dep);
     }
   }
 
