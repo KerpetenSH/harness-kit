@@ -58,7 +58,8 @@ export interface CreateCliOptions {
 }
 
 export interface CliCommandHandler {
-  run(args: CommandArgs): number | Promise<number>;
+  /** Reads the parsed command line and gives the call that runs the command. A line it cannot take throws here. */
+  bind(args: CommandArgs): () => number | Promise<number>;
 }
 
 /** A command of a started CLI: its command line and runner. */

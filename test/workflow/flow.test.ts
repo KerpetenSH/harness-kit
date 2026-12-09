@@ -15,6 +15,7 @@ import { BranchingWorkflow } from "./flow/BranchingWorkflow.ts";
 import { BrokenRun } from "./flow/BrokenRun.ts";
 import { BrokenRunStep } from "./flow/BrokenRunStep.ts";
 import { BrokenTryWorkflow } from "./flow/BrokenTryWorkflow.ts";
+import { CountingFlowWorkflow } from "./flow/CountingFlowWorkflow.ts";
 import { ChildFlowWorkflow } from "./flow/child/ChildFlowWorkflow.ts";
 import { DefinedFlowWorkflow } from "./flow/DefinedFlowWorkflow.ts";
 import { DoubleItemStep } from "./flow/DoubleItemStep.ts";
@@ -68,6 +69,7 @@ const COMPONENTS: readonly Class[] = [
   NestedParentWorkflow,
   EndedOnlyWorkflow,
   DefinedFlowWorkflow,
+  CountingFlowWorkflow,
 ];
 
 async function started(extra: readonly Class[] = []): Promise<IocApplication> {
@@ -147,6 +149,14 @@ describe("flow-v2 container workflows", () => {
 
     expect(workflow.name).toBe("defined-flow");
     expect(await workflow.run({ kind: "std", amount: 7 })).toBe("std:14");
+  });
+
+  test("an inline step reads a @Use field of its own workflow, built anew in every run", async () => {
+    const app = await started();
+    const workflow = await app.resolve(CountingFlowWorkflow);
+
+    expect(await workflow.run({ kind: "std", amount: 1 })).toBe("std:1");
+    expect(await workflow.run({ kind: "vip", amount: 1 })).toBe("vip:1");
   });
 
   test("runs choose, parallel flat/scoped branches, and prepares @OnStart + @Use safely", async () => {

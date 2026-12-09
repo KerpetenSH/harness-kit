@@ -160,6 +160,31 @@ describe("createCli and Cli", () => {
     );
   });
 
+  test("an error a command throws while it runs is thrown on, without the usage", async () => {
+    await expect(run("echo", "--text", "throw")).rejects.toThrow("asked to throw");
+
+    const err: string[] = [];
+    const app = await started(COMPONENTS, [], err);
+
+    try {
+      const crash: CliCommandEntry = {
+        name: "crash",
+        description: "Throws.",
+        run: () => {
+          throw new Error("disk full");
+        },
+      };
+
+      const cli = await createCli({ name: "demo", version: "1.0.0", app, commands: [crash] });
+
+      await expect(cli.run(["crash"])).rejects.toThrow("disk full");
+      expect(await cli.run(["crash", "--loud"])).toBe(ExitCode.USAGE);
+      expect(err[0]).toBe("demo crash: Unknown option '--loud'");
+    } finally {
+      await app.stop();
+    }
+  });
+
   test("a flow step that reads its command outside a command throws, naming the flow step", async () => {
     const app = await started(COMPONENTS);
 

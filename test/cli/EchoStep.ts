@@ -10,6 +10,8 @@ export class EchoStep {
   public execute(state: EchoInput, context: StepContext) {
     if (state.text === "fail") return context.end(context.command.fail(ExitCode.FAILED, "asked to fail"));
 
+    if (state.text === "throw") throw new Error("asked to throw");
+
     this.io.out(state.text);
 
     return {};

@@ -33,7 +33,7 @@ export async function createCli(options: CreateCliOptions): Promise<Cli> {
       commands.set(entry.name, {
         line: new CommandLine(options.name, spec, entry.description),
         handler: {
-          run: (args) => entry.run(args, io),
+          bind: (args) => () => entry.run(args, io),
         },
       });
 
@@ -57,10 +57,10 @@ export async function createCli(options: CreateCliOptions): Promise<Cli> {
     commands.set(command.name, {
       line: new CommandLine(options.name, command, workflow.spec.description),
       handler: {
-        run: (args) => {
+        bind: (args) => {
           const input = workflow.commandInput(args);
 
-          return workflow.run(input);
+          return () => workflow.run(input);
         },
       },
     });

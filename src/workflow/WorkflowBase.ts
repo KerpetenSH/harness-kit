@@ -216,6 +216,8 @@ export abstract class WorkflowBase<Input extends object, State extends Input, Re
       run.join(input);
       run.startFlow();
 
+      await run.prepare(this);
+
       const activeFlow = this.resolvedFlow();
       const nodes = activeFlow !== undefined ? activeFlow.nodes : stepsToNodes(this.spec.steps ?? []);
 

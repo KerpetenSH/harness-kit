@@ -4,8 +4,8 @@ import { ExitCode } from "./ExitCode.ts";
 import type { ExposedCommand, Io } from "./types/cli.ts";
 
 /**
- * A command-line program built with `createCli`. Runs `--help`, `--version`, argument parsing, `CommandCall` scoping,
- * and command execution.
+ * A command-line program built with `createCli`. A command line it cannot take prints the usage and gives
+ * `ExitCode.USAGE`; an error the command throws while it runs is thrown on.
  */
 export class Cli {
   public readonly name: string;
@@ -61,16 +61,17 @@ export class Cli {
     }
 
     const { line, handler } = command;
+    let call: () => number | Promise<number>;
 
     try {
-      const args = line.parse(rest);
-
-      return await CommandCall.enter(new CommandCall(this.name, line.name, io), () => handler.run(args));
+      call = handler.bind(line.parse(rest));
     } catch (error) {
       io.err(`${this.name} ${line.name}: ${errorMessage(error)}`);
       io.err(this.usage);
 
       return ExitCode.USAGE;
     }
+
+    return CommandCall.enter(new CommandCall(this.name, line.name, io), call);
   }
 }
