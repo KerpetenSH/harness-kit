@@ -26,7 +26,7 @@ export class PermissionGroupSet {
    * set does not have is refused unless `create` is `true`.
    */
   public with(additions: PermissionGroupMap, options: GroupAdditionOptions = {}): PermissionGroupSet {
-    const merged: Record<string, readonly string[]> = { ...this.groups };
+    const merged = new Map<string, readonly string[]>(this.declared.map(([group, held]) => [group, [...held]]));
 
     for (const [group, permissions] of Object.entries(additions)) {
       if (group === PermissionGroupSet.ALL) {
@@ -41,10 +41,16 @@ export class PermissionGroupSet {
         );
       }
 
-      merged[group] = [...new Set([...(merged[group] ?? []), ...permissions])];
+      if (!Array.isArray(permissions)) {
+        throw new PermissionGroupError(
+          `the additions to the permission group ${JSON.stringify(group)} are no list of permissions`,
+        );
+      }
+
+      merged.set(group, [...new Set([...(merged.get(group) ?? []), ...permissions])]);
     }
 
-    return new PermissionGroupSet(merged);
+    return new PermissionGroupSet(Object.fromEntries(merged));
   }
 
   public check(name: string): void {

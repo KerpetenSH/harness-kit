@@ -109,6 +109,26 @@ describe("permission groups", () => {
     expect(() => groups.with({ all: ["repo:read"] } as unknown as PermissionGroupMap, { create: true })).toThrow(
       'the permission group "all" is built in and gives every permission already',
     );
+
+    const odd = groups.with({ constructor: ["repo:search"], ["__proto__"]: ["repo:read"] }, { create: true });
+
+    expect(odd.names).toEqual(["all", "read", "constructor", "__proto__"]);
+    expect(odd.grant("constructor")).toEqual({ group: "constructor", every: false, permissions: ["repo:search"] });
+    expect(odd.grant("__proto__")).toEqual({ group: "__proto__", every: false, permissions: ["repo:read"] });
+
+    expect(() => groups.with({ read: "repo:search" } as unknown as PermissionGroupMap)).toThrow(
+      'the additions to the permission group "read" are no list of permissions',
+    );
+  });
+
+  test("with gives a set that does not change when a list of the first set changes later", () => {
+    const held = ["repo:read"];
+    const first = new PermissionGroupSet({ read: held, write: ["repo:read"] });
+    const added = first.with({ write: ["repo:search"] });
+
+    held.push("repo:search");
+
+    expect(added.grant("read")).toEqual({ group: "read", every: false, permissions: ["repo:read"] });
   });
 
   test("a set with an added permission that no harness uses still stops the start of a program", async () => {

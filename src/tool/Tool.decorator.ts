@@ -11,7 +11,7 @@ const SPECS = new ClassMetadata<ToolSpec>("Tool");
 
 /**
  * Marks a tool and registers it as a container component named `tool:<name>`. When `name` is omitted, it is derived
- * from the class name in snake_case without any trailing `Tool` suffix.
+ * from the class name in snake_case without any trailing `Tool` suffix. A tool name is unique in a program.
  */
 export function Tool<S extends z.ZodType>(declaration: ToolDeclaration<S>) {
   return (target: new () => ToolHandler<S>): void => {

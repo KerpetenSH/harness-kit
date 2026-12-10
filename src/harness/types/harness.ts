@@ -28,11 +28,7 @@ export type HarnessClass = abstract new (...args: never[]) => object;
 
 export interface HarnessDeclaration<Output = unknown> {
   readonly name?: string;
-  /**
-   * The harness's tools: a list, or a function that gives one, for tools only known when the program starts. The kit
-   * calls the function once, when the tools are first read: at `HarnessApplication.create` at the latest.
-   */
-  readonly tools: readonly ToolClass[] | (() => readonly ToolClass[]);
+  readonly tools: readonly ToolClass[];
   /**
    * Optional explicit permission lock: when given, every permission used by the harness's tools must be listed and
    * unused entries are refused. When omitted, permissions are derived from the tools' `@Use` capabilities.
@@ -45,6 +41,14 @@ export interface HarnessDeclaration<Output = unknown> {
    * uses, and the run starts without it. Left out, such a run does not start.
    */
   readonly toolsByGrant?: boolean;
+}
+
+/**
+ * A harness declaration whose `tools` is a function, for tools only known when the program starts. The kit calls it
+ * once, when the tools are first read: at `HarnessApplication.create` at the latest. A tool name is unique in a program.
+ */
+export interface StartupHarnessDeclaration<Output = unknown> extends Omit<HarnessDeclaration<Output>, "tools"> {
+  readonly tools: () => readonly ToolClass[];
 }
 
 export interface HarnessSpec {

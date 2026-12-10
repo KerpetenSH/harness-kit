@@ -92,12 +92,20 @@ Tools that are only known when the program starts go into a harness through a fu
 
 ```ts
 @Harness({ tools: () => [...CORE_TOOLS, ...plugins.tools], toolsByGrant: true })
-export class CodingHarness extends HarnessBase<Request, never> {}
+export class CodingHarness extends HarnessBase<Request, never> {
+  protected instructions(): string {
+    return "You are a coding agent.";
+  }
+
+  protected context(request: Request): string {
+    return request.text;
+  }
+}
 
 const groups = new PermissionGroupSet({ plan: ["files:read"], build: ["files:read", "files:write"] }).with({ build: ["mcp:jira"] });
 ```
 
-The kit calls the function once, when the harness's tools are first read, which is at `HarnessApplication.create` at the latest: fill the list before that. The startup checks, the derived permissions and `toolsByGrant` see the added tools. Two tools with one name stop the program at `create`, with an error that names both classes. `with` gives a new set and leaves the first as it was; a group the set does not have is refused unless `{ create: true }` is passed.
+The kit calls the function once, when the harness's tools are first read, which is at `HarnessApplication.create` at the latest: fill the list before that. The startup checks, the derived permissions and `toolsByGrant` see the added tools. The list is fixed at that read: a tool added to the source list later is not seen, and a function that reads its own harness's tools is refused. A tool name is unique in a program: two tools with one name stop the program at `create`, with an error that names both classes. `with` gives a new set and leaves the first as it was; a group the set does not have is refused unless `{ create: true }` is passed.
 
 An interceptor stands around every tool call of a run, whoever wrote the tool:
 

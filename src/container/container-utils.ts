@@ -140,7 +140,7 @@ export function discoverComponents(roots: readonly Class[]): readonly Class[] {
 
     if (hSpec !== undefined) {
       for (const tool of hSpec.tools) {
-        if (!visited.has(tool)) queue.push(tool);
+        if (tool !== undefined && !visited.has(tool)) queue.push(tool);
       }
     }
 
@@ -165,6 +165,11 @@ export function normalizeOverrides(
   overrides: Readonly<Record<string, object>> | readonly ComponentOverride[] | undefined,
 ): Record<string, object> | undefined {
   return overrides === undefined ? undefined : resolveOverrideMap(overrides);
+}
+
+/** Reads the tool list of every harness among `components`, so a list given by a function is fixed, or refused, now. */
+export function readToolLists(components: readonly Class[]): void {
+  for (const component of components) readOptionalSpec(() => harnessSpec(component))?.tools;
 }
 
 /** One problem for every tool name that two of `components` share; a tool name is unique in a program. */

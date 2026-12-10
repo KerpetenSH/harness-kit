@@ -10,11 +10,15 @@ import {
   WiringError,
 } from "../../src/index.ts";
 import { quietLogger } from "../harness-kit-utils.ts";
+import { FakeGrepTool } from "../tool/FakeGrepTool.ts";
 import { FakeReadFileTool } from "../tool/FakeReadFileTool.ts";
 import { StartupTools } from "../tool/StartupTools.ts";
 import { EchoTool, Greeter, GreetTool } from "../tool/tool-utils.ts";
 import { ClashingToolsHarness } from "./ClashingToolsHarness.ts";
+import { HoleToolsHarness } from "./HoleToolsHarness.ts";
 import { NoToolListHarness } from "./NoToolListHarness.ts";
+import { ReceiverToolsHarness } from "./ReceiverToolsHarness.ts";
+import { SelfListingHarness } from "./SelfListingHarness.ts";
 import { StartupToolsHarness } from "./StartupToolsHarness.ts";
 
 const core = new PermissionGroupSet({ plan: [], build: [] });
@@ -66,6 +70,9 @@ describe("a harness whose tools are given by a function", () => {
       hidesTool: true,
     });
 
+    StartupTools.added.push(FakeGrepTool);
+
+    expect(harnessSpec(StartupToolsHarness).tools).toEqual([FakeReadFileTool, GreetTool, EchoTool]);
     expect(StartupTools.reads).toEqual(["startup"]);
     expect(await app.stop()).toBe(0);
   });
@@ -86,9 +93,31 @@ describe("a harness whose tools are given by a function", () => {
     );
   });
 
-  test("a function that gives no list is refused where the tools are first read", () => {
+  test("a function that gives no list or its own list is refused where the tools are first read, and a hole at the start", async () => {
     expect(() => harnessSpec(NoToolListHarness).tools).toThrow(
       "harness no-tool-list has no tool list; tools is a list of tool classes or a function that returns one",
     );
+
+    expect(() => harnessSpec(SelfListingHarness).tools).toThrow(
+      "harness self-listing reads its own tool list while its tools function gives that list",
+    );
+
+    const explicit = await failure(() =>
+      HarnessApplication.create({ components: [NoToolListHarness, FakeReadFileTool], logger: quietLogger() }),
+    );
+
+    expect((explicit as Error).message).toBe(
+      "harness no-tool-list has no tool list; tools is a list of tool classes or a function that returns one",
+    );
+
+    expect(discoverComponents([HoleToolsHarness])).toEqual([HoleToolsHarness, FakeReadFileTool]);
+
+    expect(HarnessWiring.problems([HoleToolsHarness], core)).toContain(
+      "harness hole holds nothing at entry 1 of its tools, which is likely an import cycle",
+    );
+  });
+
+  test("a tools function written as a method reads the declaration it stands in", () => {
+    expect(harnessSpec(ReceiverToolsHarness).tools).toEqual([FakeReadFileTool]);
   });
 });
