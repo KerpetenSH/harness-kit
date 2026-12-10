@@ -500,7 +500,7 @@ export abstract class HarnessBase<
     return new Conversation(
       this.spec.name,
       async (turn, turnOptions) => {
-        const merged = { ...options, ...turnOptions } as unknown as Options;
+        const merged = { ...options, ...turnOptions, interceptors: options.interceptors } as unknown as Options;
         const driven = await this.drive<never>(request, merged, undefined, true, turn);
 
         return { run: driven.run as HarnessRun<string>, held: driven.held };
@@ -548,7 +548,7 @@ export abstract class HarnessBase<
     clock: DeadlineClock,
   ): Promise<DrivenRun> {
     const { limits, now, signal } = options;
-    const chain = new InterceptorChain(options.interceptors ?? []);
+    const chain = new InterceptorChain(options.interceptors === undefined ? [] : options.interceptors);
     const run = options.run ?? RunScope.find();
 
     if (run === undefined) {
@@ -749,9 +749,10 @@ export abstract class HarnessBase<
           log.warn("tool call denied", {
             harness: this.spec.name,
             tool: call.name,
-            input: briefInput(passed.input, HarnessBase.LOGGED_INPUT_CHARS),
+            input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
             interceptor: deniedBy,
             calls: budget.toolCalls,
+            ...(rewrittenBy.length === 0 ? {} : { rewritten_by: rewrittenBy.join(", ") }),
           });
 
           return seen(result);
@@ -760,7 +761,7 @@ export abstract class HarnessBase<
         log.info("tool call", {
           harness: this.spec.name,
           tool: call.name,
-          input: briefInput(passed.input, HarnessBase.LOGGED_INPUT_CHARS),
+          input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
           ok: !result.isError,
           calls: budget.toolCalls,
           ...(rewrittenBy.length === 0 ? {} : { rewritten_by: rewrittenBy.join(", ") }),

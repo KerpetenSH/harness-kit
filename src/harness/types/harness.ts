@@ -89,8 +89,8 @@ export interface HarnessOptions {
   /** Tells the caller what the run does while it does it; a list tells every listener, in its order. */
   readonly events?: HarnessEvents | readonly HarnessEvents[];
   /**
-   * Stand around every tool call of the run, in order: `before` refuses a call or changes its input, `after` changes
-   * what the model is sent. Their time counts against the deadlines unless they wait inside `offTheClock`.
+   * Stand around every tool call of the run but a notebook's, in order: `before` refuses a call or changes its input,
+   * `after` changes what the model is sent. Their time counts against the deadlines unless they wait in `offTheClock`.
    */
   readonly interceptors?: readonly ToolInterceptor[];
 }

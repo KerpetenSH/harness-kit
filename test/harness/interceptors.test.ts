@@ -118,14 +118,15 @@ describe("the interceptors of a run", () => {
     expect(promptText(mock.calls[1])).toContain("invalid input for read_file: ");
 
     expect(captured.lines.filter((line) => line.message === "tool call").map((line) => line.fields)).toEqual([
-      { harness: "chat", tool: "read_file", input: "path=/repo/a.ts", ok: true, calls: 1, rewritten_by: "rooted" },
-      { harness: "chat", tool: "read_file", input: "path=5", ok: false, calls: 2, rewritten_by: "rooted" },
+      { harness: "chat", tool: "read_file", input: "path=a.ts", ok: true, calls: 1, rewritten_by: "rooted" },
+      { harness: "chat", tool: "read_file", input: "path=broken", ok: false, calls: 2, rewritten_by: "rooted" },
     ]);
   });
 
   test("after changes what the model and the listeners are sent, each one on what the one before gave", async () => {
     const mock = mockClient([{ toolCalls: [read("a.ts")] }, { text: "done" }]);
     const ended: LlmToolResult[] = [];
+    const started: string[] = [];
 
     const redact: ToolInterceptor = {
       name: "redact",
@@ -139,14 +140,17 @@ describe("the interceptors of a run", () => {
 
     await new ChatTestHarness().runText("demo", {
       ...options(mock, [redact, mark]),
-      events: { onToolEnd: (_call, result) => ended.push(result) },
+      events: { onToolStart: (call) => started.push(call.id), onToolEnd: (_call, result) => ended.push(result) },
     });
 
+    expect(started.length).toBe(1);
+    expect(started[0]).not.toBe("");
+    expect(started[0]).not.toBe("other");
+
     expect(ended).toEqual([
-      { id: ended[0]?.id ?? "", name: "read_file", output: 'checked {"content":"1: [redacted]"}', isError: false },
+      { id: started[0] ?? "", name: "read_file", output: 'checked {"content":"1: [redacted]"}', isError: false },
     ]);
 
-    expect(ended[0]?.id).not.toBe("other");
     expect(promptText(mock.calls[1])).toContain("1: [redacted]");
   });
 
@@ -182,10 +186,16 @@ describe("the interceptors of a run", () => {
     expect(off.run).toMatchObject({ value: "done", partialReason: undefined, toolCalls: 1 });
     expect(off.warnings).toEqual([]);
 
+    resetRecords();
+
     const on = await timed(waiting(() => Bun.sleep(220)));
 
     expect(on.run.partialReason).toBe("time_budget");
     expect(on.warnings).toContain("tool call timed out");
+
+    await Bun.sleep(300);
+
+    expect(bodies).toEqual([]);
   });
 
   test("an interceptor that throws, gives no verdict or has no name ends the run with an error that names it", async () => {
@@ -212,7 +222,21 @@ describe("the interceptors of a run", () => {
       "the interceptor empty gave no result for a call of read_file; after returns the result it got or one with another output",
     );
 
+    await expect(failing({ name: "both", before: () => ({ allow: true, deny: "no" }) as never })).rejects.toThrow(
+      "the interceptor both gave no verdict on a call of read_file; ",
+    );
+
+    await expect(failing({ name: "number", before: () => ({ deny: 5 }) as never })).rejects.toThrow(
+      "the interceptor number gave no verdict on a call of read_file; ",
+    );
+
     await expect(failing({ name: " " })).rejects.toThrow("the interceptor at entry 1 has no name");
+
+    const mock = mockClient([{ text: "done" }]);
+
+    await expect(
+      new ChatTestHarness().runText("demo", { ...options(mock, []), interceptors: null as never }),
+    ).rejects.toThrow("the interceptors of a run are a list of interceptors");
   });
 
   test("stand around the calls of run, runWithNotes and a conversation, and leave the notebook's own tools alone", async () => {
@@ -249,7 +273,7 @@ describe("the interceptors of a run", () => {
       interceptors: [safety()],
     });
 
-    const turn = await chat.send("Read the secret.", { limits: limits(), run: noRun() });
+    const turn = await chat.send("Read the secret.", { limits: limits(), run: noRun(), interceptors: [] } as never);
 
     expect(turn).toMatchObject({ value: "It was blocked.", toolCalls: 1 });
     expect(promptText(chatted.calls[1])).toContain(DENIED);

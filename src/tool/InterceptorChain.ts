@@ -2,20 +2,26 @@ import type { LlmToolCall, LlmToolResult } from "../llm/types/llm.ts";
 import type { InterceptedCall, ToolContext, ToolInterceptor, ToolOutcome } from "./types/tool.ts";
 
 /**
- * The interceptors of one harness run, in the order they were given. A call passes every `before`, then the tool, then
- * every `after`. The first `before` that denies ends the call: the tool and every `after` are left out.
+ * The interceptors of one harness run, in order. A call passes every `before`, then the tool, then every `after`. The
+ * first deny ends the call. Once the call's signal is aborted, no further interceptor and no tool is started.
  */
 export class InterceptorChain {
+  private static readonly VERDICTS = ["allow", "deny", "rewrite"] as const;
+
+  private static readonly STOPPED = "the call was stopped before its tool ran";
+
   private readonly interceptors: readonly ToolInterceptor[];
 
   public constructor(interceptors: readonly ToolInterceptor[]) {
+    if (!Array.isArray(interceptors)) throw new Error("the interceptors of a run are a list of interceptors");
+
     for (const [index, interceptor] of interceptors.entries()) {
       if (typeof interceptor?.name !== "string" || interceptor.name.trim() === "") {
         throw new Error(`the interceptor at entry ${index + 1} has no name`);
       }
     }
 
-    this.interceptors = interceptors;
+    this.interceptors = [...interceptors];
   }
 
   public async pass(
@@ -29,9 +35,16 @@ export class InterceptorChain {
     for (const interceptor of this.interceptors) {
       if (interceptor.before === undefined) continue;
 
-      const verdict: unknown = await interceptor.before(passed, context);
+      if (context.signal.aborted) return this.stopped(passed, rewrittenBy);
 
-      if (this.holds(verdict, "deny") && typeof verdict.deny === "string") {
+      const verdict: unknown = await interceptor.before(passed, context);
+      const said = InterceptorChain.VERDICTS.filter((kind) => this.holds(verdict, kind));
+
+      if (said.length !== 1) throw new Error(this.noVerdict(interceptor, call));
+
+      if (this.holds(verdict, "deny")) {
+        if (typeof verdict.deny !== "string") throw new Error(this.noVerdict(interceptor, call));
+
         return {
           result: { id: call.id, name: call.name, output: verdict.deny, isError: true },
           input: passed.input,
@@ -47,12 +60,10 @@ export class InterceptorChain {
         continue;
       }
 
-      if (this.holds(verdict, "allow") && verdict.allow === true) continue;
-
-      throw new Error(
-        `the interceptor ${interceptor.name} gave no verdict on a call of ${call.name}; before returns { allow: true }, { deny: text } or { rewrite: input }`,
-      );
+      if (!this.holds(verdict, "allow") || verdict.allow !== true) throw new Error(this.noVerdict(interceptor, call));
     }
+
+    if (context.signal.aborted) return this.stopped(passed, rewrittenBy);
 
     const outcome = await execute(passed);
 
@@ -62,6 +73,8 @@ export class InterceptorChain {
 
     for (const interceptor of this.interceptors) {
       if (interceptor.after === undefined) continue;
+
+      if (context.signal.aborted) return { result, input: passed.input, deniedBy: undefined, rewrittenBy };
 
       const changed: unknown = await interceptor.after(passed, result, context);
 
@@ -75,6 +88,19 @@ export class InterceptorChain {
     }
 
     return { result, input: passed.input, deniedBy: undefined, rewrittenBy };
+  }
+
+  private stopped(call: LlmToolCall, rewrittenBy: readonly string[]): InterceptedCall {
+    return {
+      result: { id: call.id, name: call.name, output: InterceptorChain.STOPPED, isError: true },
+      input: call.input,
+      deniedBy: undefined,
+      rewrittenBy,
+    };
+  }
+
+  private noVerdict(interceptor: ToolInterceptor, call: LlmToolCall): string {
+    return `the interceptor ${interceptor.name} gave no verdict on a call of ${call.name}; before returns { allow: true }, { deny: text } or { rewrite: input }`;
   }
 
   private holds<K extends string>(value: unknown, key: K): value is Record<K, unknown> {

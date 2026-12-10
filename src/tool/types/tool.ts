@@ -86,7 +86,7 @@ export type InterceptVerdict = { readonly allow: true } | { readonly deny: strin
 
 /**
  * Stands around every tool call of a harness run. `before` gets the call before the tool runs; `after` gets what the
- * model would be sent and gives what it is sent. Either may be async; one that throws ends the run with its error.
+ * model would be sent and gives its `output` and `isError`; the call's id and name stay. One that throws ends the run.
  */
 export interface ToolInterceptor {
   readonly name: string;
