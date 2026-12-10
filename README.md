@@ -18,6 +18,8 @@ The model adapters are a second entry point, `@kerpetensh/harness-kit/ai-sdk`, b
 bun add ai @ai-sdk/anthropic @ai-sdk/openai @openrouter/ai-sdk-provider
 ```
 
+MCP servers are a third entry point, `@kerpetensh/harness-kit/mcp`. It needs the MCP client, `bun add @modelcontextprotocol/client`.
+
 The kit runs on Bun 1.4 or newer. Your `tsconfig.json` needs `"experimentalDecorators": true` and the Bun types (`@types/bun`).
 
 When you compile your program to JavaScript with `tsc`, also set `"useDefineForClassFields": false`. With the default for `ES2022` and newer targets, `tsc` writes every declared field into the class, and a field written that way hides the getter that `@Use` puts there: the field reads `undefined`. Running the TypeScript files with Bun needs no such setting.
@@ -127,6 +129,21 @@ const library = new SkillLibrary({ sources: [new DirectorySkillSource({ origin: 
 ```
 
 Every folder directly in `path` that holds a `SKILL.md` is one skill, named as its folder. The source lists regular files only and follows no link, and the library checks sizes, digests and the frontmatter as for any source.
+
+An MCP server's tools become kit tools through the `mcp` entry point:
+
+```ts
+const jira = new McpServer({ name: "jira", transport: { command: "npx", args: ["-y", "jira-mcp"] }, timeoutMs: 30_000 });
+
+await jira.connect();
+
+plugins.tools.push(...jira.tools);
+const groups = core.with({ build: [jira.permission] });
+```
+
+The tools are named `jira_<tool>` and need the permission `mcp:jira`, so the permission groups, `toolsByGrant` and the interceptors cover them like any tool. `transport` is a program the kit starts, or `{ url, headers }` for a server over HTTP. Every call is bounded by `timeoutMs` and takes the signal of the tool call, so a cancelled call tells the server. A call that fails, times out or finds the server gone is a tool error the model reads. A server that does not start makes `connect` throw an error that names it, with the end of the server's error output. A tool whose input schema cannot be read is left out and listed in `skipped`. `close()` ends the connection and the server's program, and a program built with `HarnessApplication` does it in `stop()`.
+
+The permission model gates what a tool may use; it is not a sandbox. A plugin that runs inside the program, as a module that defines tools, interceptors or listeners, runs with everything the program can do, whatever its tools declare. Load only plugins you trust that way, and run an extension you do not trust as an MCP server, outside the program.
 
 The doc comments in the source are the reference.
 

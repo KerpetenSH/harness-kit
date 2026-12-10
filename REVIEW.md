@@ -6,7 +6,7 @@ How Kerpeten's reviewer reviews a change to harness-kit, the package `@kerpetens
 
 - The kit is a framework for any harness. It holds no name, type, permission, text or default that belongs to Kerpeten or to a review. Report anything a second project could not use as it is.
 - A rule about how the kit is used lives in the kit: a type that `tsc` checks, or the doc comment of the decorator or the base class. Report a rule that a user of the package would not get with the package.
-- The public surface is the two entry points, `src/index.ts` and `src/ai-sdk/index.ts`. A change to an exported name, to the options of a decorator or to a method of a base class changes the code of every user: report one that the change does not need.
+- The public surface is the three entry points, `src/index.ts`, `src/ai-sdk/index.ts` and `src/mcp/index.ts`. A change to an exported name, to the options of a decorator or to a method of a base class changes the code of every user: report one that the change does not need.
 
 ## Design that explains itself
 
@@ -44,7 +44,7 @@ How Kerpeten's reviewer reviews a change to harness-kit, the package `@kerpetens
 
 ## Leave out
 
-- What `bun run check` already refuses: formatting, blank lines, code comments, the file layout, a member without `public`, `protected` or `private`, a `#name`, a read of the environment, a process started outside `ProcessCapability`, an import that crosses the two entry points, a package that is no peer dependency, a README that differs from the example.
+- What `bun run check` already refuses: formatting, blank lines, code comments, the file layout, a member without `public`, `protected` or `private`, a `#name`, a read of the environment, a process started outside `ProcessCapability`, an import that crosses the entry points, a package that is no peer dependency, a README that differs from the example.
 - `CHANGELOG.md`: it is generated.
 - The wording of a changeset or of a doc comment, unless it says something the code does not do.
 - A static method that the change did not add.
