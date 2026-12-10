@@ -1,3 +1,4 @@
+import type { Run } from "../run/Run.ts";
 import { RunScope } from "../run/RunScope.ts";
 import { Capability } from "./Capability.decorator.ts";
 import type { CapabilityDefinition } from "./types/capability.ts";
@@ -9,16 +10,37 @@ function className(capability: string): string {
 }
 
 /**
- * Defines a capability without a class and gives its class, the same as a class marked with `@Capability`: a tool
- * takes it with `@Use` or in the `uses` of `defineTool`, and reads what `create` returned.
+ * Defines a capability without a class. The class it gives is a token to list and to take with `@Use` or the `uses` of
+ * `defineTool`; a use reads the object `create` returned, which is no instance of that class, so do not extend it.
  */
 export function defineCapability<T extends object>(definition: CapabilityDefinition<T>): new () => T {
-  const { name, description, permission } = definition;
+  const { name, description, permission, scope } = definition;
+  const create = definition.create as (run?: Run) => T;
+
+  if (typeof name !== "string" || name === "") {
+    throw new Error(`a defined capability has the name ${String(JSON.stringify(name))}; a capability name is a text`);
+  }
+
+  if (typeof create !== "function") throw new Error(`capability ${name} has no create function`);
+
+  if (scope !== undefined && scope !== "run") {
+    throw new Error(`capability ${name} has the scope ${String(JSON.stringify(scope))}; a scope is "run" or left out`);
+  }
 
   function DefinedCapability(): T {
-    if (definition.scope === "run") return definition.create(RunScope.current());
+    const created: unknown = scope === "run" ? create(RunScope.current()) : create();
 
-    return definition.create();
+    if ((typeof created !== "object" && typeof created !== "function") || created === null) {
+      throw new Error(
+        `the create of capability ${name} returned ${created === null ? "null" : typeof created}, not an object`,
+      );
+    }
+
+    if (typeof Reflect.get(created, "then") === "function") {
+      throw new Error(`the create of capability ${name} returned a promise; create is not async`);
+    }
+
+    return created as T;
   }
 
   const made = DefinedCapability as unknown as new () => T;
@@ -29,7 +51,7 @@ export function defineCapability<T extends object>(definition: CapabilityDefinit
     name,
     ...(description === undefined ? {} : { description }),
     ...(permission === undefined ? {} : { permission }),
-    ...(definition.scope === undefined ? {} : { scope: definition.scope }),
+    ...(scope === undefined ? {} : { scope }),
   })(made);
 
   return made;

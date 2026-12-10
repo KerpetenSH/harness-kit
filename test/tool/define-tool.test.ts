@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
   capabilitySpec,
+  defineCapability,
   defineTool,
   discoverComponents,
   HarnessApplication,
@@ -47,11 +48,11 @@ async function program(): Promise<HarnessApplication> {
   return app;
 }
 
-function runIn(app: HarnessApplication, group: string): Run {
+function runIn(app: HarnessApplication, group: string, greeting = "Hello"): Run {
   return new Run(groups.grant(group), {
     container: app.container,
     test: true,
-    values: { [greetingKey.key]: "Hello" },
+    values: { [greetingKey.key]: greeting },
   });
 }
 
@@ -149,16 +150,30 @@ describe("defineTool and defineCapability", () => {
     const app = await program();
     const harness = await app.resolve(DefinedToolHarness);
 
-    for (const group of ["greet", "greet"]) {
-      const toolbox = harness.toolbox(runIn(app, group));
+    expect(Builds.made).toEqual(["demo-clock"]);
 
-      await toolbox.execute("demo_greet", { name: "Ada" });
-      await toolbox.execute("demo_greet", { name: "Bob" });
-      await toolbox.execute("demo_echo", { text: "a" });
-      await toolbox.execute("demo_echo", { text: "b" });
+    for (const [greeting, builds] of [
+      ["Hello", ["demo-clock", "greeter"]],
+      ["Howdy", ["demo-clock", "greeter", "greeter"]],
+    ] as const) {
+      const toolbox = harness.toolbox(runIn(app, "greet", greeting));
+
+      for (const name of ["Ada", "Bob"]) {
+        expect(await toolbox.execute("demo_greet", { name })).toEqual({
+          ok: true,
+          output: { greeting: `${greeting}, ${name}!`, found: null },
+        });
+      }
+
+      for (const text of ["a", "b"]) {
+        expect(await toolbox.execute("demo_echo", { text })).toEqual({
+          ok: true,
+          output: { input: { text }, at: "noon", aborted: false },
+        });
+      }
+
+      expect(Builds.made).toEqual([...builds]);
     }
-
-    expect([...Builds.made].sort()).toEqual(["demo-clock", "greeter", "greeter"]);
   });
 
   test("an input JSON Schema is checked on every call like a Zod schema", async () => {
@@ -181,8 +196,42 @@ describe("defineTool and defineCapability", () => {
     const execute = (): unknown => null;
 
     expect(() => defineTool({ name: "bad name", description: "x", input, execute })).toThrow(
-      'tool "bad name" of BadNameTool has a name a model cannot call; a tool name is 1 to 64 letters, digits, _ or -',
+      'a defined tool has the name "bad name", which a model cannot call; a tool name is 1 to 64 letters, digits, _ or -',
     );
+
+    expect(() => defineTool({ description: "x", input, execute } as never)).toThrow(
+      "a defined tool has the name undefined, which a model cannot call; a tool name is 1 to 64 letters, digits, _ or -",
+    );
+
+    expect(() => defineTool({ name: "demo_idle", description: "x", input } as never)).toThrow(
+      "tool demo_idle has no execute function",
+    );
+
+    expect(() => defineTool({ name: "demo_blind", description: "x", execute } as never)).toThrow(
+      "tool demo_blind has no input and no inputJsonSchema",
+    );
+
+    expect(() => defineTool({ name: "demo_loose", description: "x", input: {}, execute } as never)).toThrow(
+      "tool demo_loose has an input that is no zod schema",
+    );
+
+    expect(() =>
+      defineTool({ name: "demo_both", description: "x", input, inputJsonSchema: { type: "object" }, execute } as never),
+    ).toThrow("tool demo_both has an input and an inputJsonSchema; a tool has one of the two");
+
+    expect(() => defineTool({ name: "demo_null", description: "x", input, uses: null, execute } as never)).toThrow(
+      "tool demo_null has uses that are no object of capabilities by name",
+    );
+
+    expect(() =>
+      defineTool({
+        name: "demo_symbol",
+        description: "x",
+        input,
+        optionalUses: { [Symbol("clock")]: DemoClock },
+        execute,
+      }),
+    ).toThrow("tool demo_symbol names a use of optionalUses by a symbol; a use has a text name");
 
     expect(() =>
       defineTool({ name: "demo_broken", description: "x", inputJsonSchema: { type: "nope" } as never, execute }),
@@ -190,7 +239,7 @@ describe("defineTool and defineCapability", () => {
 
     expect(() =>
       defineTool({ name: "demo_taken", description: "x", input, uses: { execute: DemoClock }, execute }),
-    ).toThrow("tool demo_taken names a use execute, which is the name of its body");
+    ).toThrow("tool demo_taken names a use execute, a name its class already has");
 
     expect(() =>
       defineTool({
@@ -202,6 +251,26 @@ describe("defineTool and defineCapability", () => {
         execute,
       }),
     ).toThrow("tool demo_twice names the use clock in uses and in optionalUses");
+  });
+
+  test("a wrong capability definition throws where it is defined, and a create that gives no object where it is built", () => {
+    const create = (): object => ({});
+
+    expect(() => defineCapability({ create } as never)).toThrow(
+      "a defined capability has the name undefined; a capability name is a text",
+    );
+
+    expect(() => defineCapability({ name: "idle" } as never)).toThrow("capability idle has no create function");
+
+    expect(() => defineCapability({ name: "wide", scope: "program", create } as never)).toThrow(
+      'capability wide has the scope "program"; a scope is "run" or left out',
+    );
+
+    const Empty = defineCapability({ name: "empty", create: (() => undefined) as never });
+    const Late = defineCapability({ name: "late", create: async () => ({}) });
+
+    expect(() => new Empty()).toThrow("the create of capability empty returned undefined, not an object");
+    expect(() => new Late()).toThrow("the create of capability late returned a promise; create is not async");
   });
 
   test("the startup checks refuse a defined tool that uses a capability without a permission", () => {

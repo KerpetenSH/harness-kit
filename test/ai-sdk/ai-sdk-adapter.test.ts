@@ -117,6 +117,14 @@ describe("model client", () => {
     expect(JSON.stringify(tool)).toContain('"type":"json","value":{"ok":true}');
   });
 
+  test("a tool named like a property of every object is still offered to the model", async () => {
+    const { client: c, calls } = client([{ text: "done" }]);
+    const conversation = c.start({ ...INPUT, tools: [READ, { ...READ, name: "__proto__" }] });
+
+    expect(await conversation.runTools(recorder().hooks, signal())).toEqual({ ok: true, steps: 1, text: "done" });
+    expect(calls[0]?.tools?.map((t) => t.name)).toEqual(["read_file", "__proto__"]);
+  });
+
   test("an error tool result goes back as an error", async () => {
     const { client: c, calls } = client([
       { toolCalls: [{ name: "read_file", input: { path: "a.ts" } }] },

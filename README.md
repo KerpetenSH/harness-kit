@@ -32,7 +32,7 @@ A class that does work is a component. A decorator marks it, the container build
 |---|---|---|
 | Capability | `@Capability({ name?, description?, permission?, scope? })` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, and can give the program an input on its standard input). With `scope: "run"` it is built once per run. |
 | Service | `@Service(name)` or `@Service({ scope: Scope.PROTOTYPE })` from `@asenajs/ioc` | Logic with no outside reach: singleton by default, or per-run with `Scope.PROTOTYPE`. |
-| Tool | `@Tool({ name?, description, input })` | Something a model can call. `input` is a zod schema. A name is 1 to 64 letters, digits, `_` or `-`. |
+| Tool | `@Tool({ name?, description, input })` | Something a model can call. `input` is a zod schema. |
 | Harness | `@Harness({ name?, tools, permissions?, output?, finalizeRequest?, toolsByGrant? })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
 | Workflow | `@Workflow({ name?, description, flow? / steps?, command? })`, `extends WorkflowBase` / `FlowWorkflowBase` | A workflow over one state, with branching/parallel `flow(...)` or `define()`. With a `command` it is a command of a CLI. |
 
@@ -86,7 +86,7 @@ const GreetTool = defineTool({
 });
 ```
 
-`defineTool` gives a tool class and `defineCapability` a capability class, the same as the decorators do: the tool goes into `@Harness({ tools })`, and its `uses` and `optionalUses` follow the rules of `@Use`. `inputJsonSchema` takes a JSON Schema in place of `input`; it is converted once, and one that cannot be read throws where the tool is defined.
+`defineTool` gives a tool class and `defineCapability` a capability class, the same as the decorators do: the tool goes into `@Harness({ tools })`, and its `uses` and `optionalUses` follow the rules of `@Use`. `inputJsonSchema` takes a JSON Schema in place of `input`; it is converted once, and one that cannot be read throws where the tool is defined. The name of a defined tool is 1 to 64 letters, digits, `_` or `-`, and a definition with a part missing or of the wrong kind throws where it is defined. The class `defineCapability` gives is a token to list and to use: a use reads the object `create` returned, which is no instance of that class. `create` is not async.
 
 Tools that are only known when the program starts go into a harness through a function, and their permissions into the groups through `with`:
 

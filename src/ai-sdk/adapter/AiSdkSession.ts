@@ -129,10 +129,9 @@ export class AiSdkSession implements LlmSession {
   }
 
   private static toolSet(input: SessionInput, hooks?: ToolPhaseHooks): ToolSet {
-    const tools: ToolSet = {};
-
-    for (const spec of input.tools) {
-      tools[spec.name] =
+    return Object.fromEntries(
+      input.tools.map((spec) => [
+        spec.name,
         hooks === undefined
           ? tool({ description: spec.description, inputSchema: spec.input })
           : tool({
@@ -141,10 +140,9 @@ export class AiSdkSession implements LlmSession {
               execute: (input: unknown, { toolCallId }: ToolExecuteOptions) =>
                 hooks.runTool({ id: toolCallId, name: spec.name, input }),
               toModelOutput: ({ output }: ToolOutputOptions) => AiSdkSession.modelOutput(output),
-            });
-    }
-
-    return tools;
+            }),
+      ]),
+    );
   }
 
   private static withAnswers(
