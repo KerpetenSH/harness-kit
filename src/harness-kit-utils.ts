@@ -78,3 +78,8 @@ export function snakeName(className: string, suffix?: string): string {
 
   return words.length === 0 ? className.toLowerCase() : words.join("_");
 }
+
+/** Whether `value` is a name a model can call a tool by: 1 to 64 letters, digits, `_` or `-`. */
+export function isToolName(value: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(value);
+}

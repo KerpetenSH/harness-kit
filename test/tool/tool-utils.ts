@@ -1,0 +1,65 @@
+import { z } from "zod";
+import { defineCapability, defineTool, runKey } from "../../src/index.ts";
+import { Builds } from "../capability/Builds.ts";
+import { SearchCapability } from "../capability/SearchCapability.ts";
+import { bodies } from "../harness-kit-utils.ts";
+
+export const greetingKey = runKey<string>("greeting");
+
+export const Greeter = defineCapability({
+  name: "greeter",
+  description: "Greets by name.",
+  permission: "demo:greet",
+  scope: "run",
+  create: (run) => {
+    Builds.made.push("greeter");
+
+    return { greet: (name: string): string => `${run.get(greetingKey)}, ${name}!` };
+  },
+});
+
+export const DemoClock = defineCapability({
+  name: "demo-clock",
+  permission: "demo:time",
+  create: () => {
+    Builds.made.push("demo-clock");
+
+    return { now: (): string => "noon" };
+  },
+});
+
+export const Unlocked = defineCapability({ name: "unlocked", create: () => ({ open: true }) });
+
+export const GreetTool = defineTool({
+  name: "demo_greet",
+  description: "Greets someone.",
+  input: z.strictObject({ name: z.string().min(1) }),
+  uses: { greeter: Greeter },
+  optionalUses: { searcher: SearchCapability },
+  execute: (input, { uses }) => {
+    bodies.push({ name: "demo_greet", input });
+
+    return { greeting: uses.greeter.greet(input.name), found: uses.searcher?.search(input.name) ?? null };
+  },
+});
+
+export const EchoTool = defineTool({
+  name: "demo_echo",
+  description: "Echoes a text.",
+  inputJsonSchema: {
+    type: "object",
+    properties: { text: { type: "string" } },
+    required: ["text"],
+    additionalProperties: false,
+  },
+  uses: { clock: DemoClock },
+  execute: (input, { uses, signal }) => ({ input, at: uses.clock.now(), aborted: signal.aborted }),
+});
+
+export const UnlockedTool = defineTool({
+  name: "demo_unlocked",
+  description: "Uses a capability without a permission.",
+  input: z.strictObject({}),
+  uses: { door: Unlocked },
+  execute: (_input, { uses }) => uses.door.open,
+});

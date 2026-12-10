@@ -15,6 +15,7 @@ How Kerpeten's reviewer reviews a change to harness-kit, the package `@kerpetens
 - Report a class that is named after a store or a list and holds no data itself.
 - Report a new class or exported name that does not say what the thing is.
 - Report a second way to do what the kit already does one way: a second way to define a tool, to mark a component, to take a dependency.
+- `defineTool` and `defineCapability` are the decorators without a class, for a tool that is only known at runtime: they call `@Tool`, `@Use` and `@Capability` and give the same class. Report a rule that holds for one form and not for the other.
 - Report an option, a hook or a parameter that no test and no example uses.
 - The tools the kit itself gives a model, the three of a `Notebook`, stay few and fixed.
 

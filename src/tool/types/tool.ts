@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { CapabilityUse } from "../../capability/types/capability.ts";
+import type { RunClass } from "../../run/types/run.ts";
 
 export interface ToolDeclaration<S extends z.ZodType = z.ZodType> {
   readonly name?: string;
@@ -35,3 +36,46 @@ export type ToolClass<S extends z.ZodType = z.ZodType> = new () => ToolHandler<S
 export type ToolOutcome =
   | { readonly ok: true; readonly output: unknown }
   | { readonly ok: false; readonly error: string };
+
+/** The capabilities a tool made with `defineTool` uses, each under the name its `execute` reads it by. */
+export type ToolUses = Readonly<Record<string, RunClass>>;
+
+/** A tool definition that names no capability. */
+export type NoUses = Readonly<Record<never, RunClass>>;
+
+/** What `execute` reads: an instance for each of `uses`, and for each of `optionalUses` an instance or `undefined`. */
+export type UsedInstances<U extends ToolUses, O extends ToolUses> = {
+  readonly [K in keyof U]: InstanceType<U[K]>;
+} & { readonly [K in keyof O]: InstanceType<O[K]> | undefined };
+
+/** What a tool made with `defineTool` gets beside its input: the tool context and the capabilities it uses. */
+export interface DefinedToolContext<U extends ToolUses = ToolUses, O extends ToolUses = ToolUses> extends ToolContext {
+  readonly uses: UsedInstances<U, O>;
+}
+
+/**
+ * The parts every `defineTool` definition has. `uses` follow the rules of a required `@Use`, `optionalUses` those of
+ * an optional one: a use reads its capability in the run of the call, checked against the run's grant.
+ */
+export interface ToolDefinitionParts<Input, U extends ToolUses, O extends ToolUses> {
+  readonly name: string;
+  readonly description: string;
+  readonly uses?: U;
+  readonly optionalUses?: O;
+  readonly execute: (input: Input, context: DefinedToolContext<U, O>) => unknown;
+}
+
+/** A tool definition whose input is a Zod schema; `execute` gets the parsed input. */
+export interface ToolDefinition<S extends z.ZodType, U extends ToolUses = NoUses, O extends ToolUses = NoUses>
+  extends ToolDefinitionParts<z.infer<S>, U, O> {
+  readonly input: S;
+}
+
+/** A JSON Schema as an MCP server or a plugin manifest gives it for a tool's input. */
+export type ToolJsonSchema = Parameters<typeof z.fromJSONSchema>[0];
+
+/** A tool definition whose input is a JSON Schema, converted once when the tool is defined. */
+export interface JsonToolDefinition<U extends ToolUses = NoUses, O extends ToolUses = NoUses>
+  extends ToolDefinitionParts<unknown, U, O> {
+  readonly inputJsonSchema: ToolJsonSchema;
+}
