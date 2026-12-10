@@ -4,18 +4,16 @@ import {
   type OpenAIResponsesProviderOptions,
 } from "@ai-sdk/openai";
 import { type LanguageModel, wrapLanguageModel } from "ai";
+import type { CallParams, GenerateResult, StreamResult } from "../adapter/types/stream.ts";
 import { ProviderAdapter } from "../provider/ProviderAdapter.ts";
 import type { Effort, EffortOptions, ModelSettings, SessionIdentity } from "../provider/types/provider.ts";
 import { ChatGptError } from "./ChatGptError.ts";
 import { ChatGptStream } from "./ChatGptStream.ts";
 import type {
   BearerToken,
-  CallParams,
   ChatGptAdapterOptions,
   ChatGptModel,
-  GenerateResult,
   ModelListBody,
-  StreamResult,
   ToolNamespace,
 } from "./types/chatgpt.ts";
 
@@ -68,6 +66,10 @@ export class ChatGptAdapter extends ProviderAdapter {
   }
 
   public override formatOnEveryCall(_settings: ModelSettings): boolean {
+    return true;
+  }
+
+  public override streamsEveryCall(): boolean {
     return true;
   }
 

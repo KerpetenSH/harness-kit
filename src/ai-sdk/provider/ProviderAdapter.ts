@@ -43,6 +43,14 @@ export abstract class ProviderAdapter {
   }
 
   /**
+   * Whether the adapter's model reads a stream for every call and hands its text on itself with `writeText`. A session
+   * wraps any other model so that its calls are streamed while a caller listens to the text.
+   */
+  public streamsEveryCall(): boolean {
+    return false;
+  }
+
+  /**
    * The size of the model's context window in tokens, as the provider's API says it, for `contextWindow` in the
    * options of a harness run. `undefined` when the API does not say it: an adapter whose API has no such number does
    * no request, and one that asks gives `undefined` for a model its answer does not hold. A request that fails throws,

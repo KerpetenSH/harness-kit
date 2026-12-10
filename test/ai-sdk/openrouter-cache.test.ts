@@ -127,7 +127,7 @@ describe("openrouter session identity", () => {
     const second = await session("default");
     const ids = [...first.sent, ...second.sent].map((request) => request.headers["x-session-id"]);
 
-    expect(first.tools).toEqual({ ok: true, steps: 2 });
+    expect(first.tools).toEqual({ ok: true, steps: 2, text: "done" });
     expect(first.final.ok).toBe(true);
     expect(ids).toHaveLength(6);
     expect(typeof ids[0]).toBe("string");

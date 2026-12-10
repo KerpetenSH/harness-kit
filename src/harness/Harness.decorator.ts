@@ -14,7 +14,7 @@ const SPECS = new ClassMetadata<HarnessSpec>("Harness");
  * the kit derives them from the harness's tools at startup.
  */
 export function Harness<Output = unknown>(declaration: HarnessDeclaration<Output>) {
-  const { name, permissions, tools, output, finalizeRequest } = declaration;
+  const { name, permissions, tools, output, finalizeRequest, toolsByGrant } = declaration;
 
   if (permissions !== undefined) {
     if (!Array.isArray(permissions)) throw new Error(`harness ${name ?? "(unnamed)"} needs a permissions list`);
@@ -45,6 +45,7 @@ export function Harness<Output = unknown>(declaration: HarnessDeclaration<Output
       ...(permissions === undefined ? {} : { permissions }),
       ...(output === undefined ? {} : { output }),
       ...(finalizeRequest === undefined ? {} : { finalizeRequest }),
+      ...(toolsByGrant === true ? { toolsByGrant } : {}),
     };
 
     SPECS.set(target, spec);

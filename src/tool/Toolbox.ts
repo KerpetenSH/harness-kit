@@ -28,7 +28,7 @@ export class Toolbox {
     return [...this.tools.values()].map((tool) => tool.spec);
   }
 
-  public async execute(name: string, input: unknown): Promise<ToolOutcome> {
+  public async execute(name: string, input: unknown, signal?: AbortSignal): Promise<ToolOutcome> {
     const tool = this.tools.get(name);
 
     if (tool === undefined) {
@@ -43,7 +43,8 @@ export class Toolbox {
     await RunScope.enter(run, () => run.prepare(tool.handler));
 
     try {
-      const output = await RunScope.enter(run, () => tool.handler.execute(input));
+      const context = { signal: signal ?? new AbortController().signal };
+      const output = await RunScope.enter(run, () => tool.handler.execute(input, context));
 
       return { ok: true, output };
     } catch (error) {

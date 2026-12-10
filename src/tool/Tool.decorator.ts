@@ -5,7 +5,7 @@ import { KitKinds } from "../container/KitKinds.ts";
 import { snakeName } from "../harness-kit-utils.ts";
 import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import { ToolError } from "./ToolError.ts";
-import type { ToolDeclaration, ToolHandler, ToolSpec } from "./types/tool.ts";
+import type { ToolContext, ToolDeclaration, ToolHandler, ToolSpec } from "./types/tool.ts";
 
 const SPECS = new ClassMetadata<ToolSpec>("Tool");
 
@@ -16,14 +16,14 @@ const SPECS = new ClassMetadata<ToolSpec>("Tool");
 export function Tool<S extends z.ZodType>(declaration: ToolDeclaration<S>) {
   return (target: new () => ToolHandler<S>): void => {
     const resolvedName = declaration.name ?? snakeName(target.name, "Tool");
-    const run = target.prototype.execute as (input: z.infer<S>) => unknown;
+    const run = target.prototype.execute as (input: z.infer<S>, context: ToolContext) => unknown;
 
-    target.prototype.execute = function (this: ToolHandler<S>, raw: unknown): unknown {
+    target.prototype.execute = function (this: ToolHandler<S>, raw: unknown, context: ToolContext): unknown {
       const parsed = declaration.input.safeParse(raw);
 
       if (!parsed.success) throw new ToolError(`invalid input for ${resolvedName}: ${z.prettifyError(parsed.error)}`);
 
-      return run.call(this, parsed.data);
+      return run.call(this, parsed.data, context);
     };
 
     SPECS.set(target, { ...declaration, name: resolvedName, uses: CapabilityUses.of(target) });

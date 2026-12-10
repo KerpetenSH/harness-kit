@@ -13,8 +13,16 @@ export interface ToolSpec<S extends z.ZodType = z.ZodType> extends ToolDeclarati
   readonly uses: readonly CapabilityUse[];
 }
 
+/**
+ * What a tool call gets beside its input. `signal` aborts when the harness run stops waiting for the call: its step
+ * deadline passed, or its caller cancelled the run.
+ */
+export interface ToolContext {
+  readonly signal: AbortSignal;
+}
+
 export interface ToolHandler<S extends z.ZodType = z.ZodType> {
-  execute(input: z.infer<S>): unknown;
+  execute(input: z.infer<S>, context: ToolContext): unknown;
 }
 
 export interface BoundTool {

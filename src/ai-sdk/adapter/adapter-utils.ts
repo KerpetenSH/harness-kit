@@ -1,4 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { APICallError, RetryError } from "ai";
+
+const LISTENERS = new AsyncLocalStorage<(delta: string) => void>();
 
 const OVERFLOW_STATUS = 413;
 
@@ -42,4 +45,14 @@ export function isContextOverflow(error: unknown): boolean {
   }
 
   return false;
+}
+
+/** Runs a model call with `listener` as the one that gets the text its stream carries. */
+export function streamingTo<T>(listener: (delta: string) => void, call: () => T): T {
+  return LISTENERS.run(listener, call);
+}
+
+/** Hands a piece of text from a model call's stream to the listener of that call; without one it does nothing. */
+export function writeText(delta: string): void {
+  LISTENERS.getStore()?.(delta);
 }

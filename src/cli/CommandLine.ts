@@ -39,8 +39,8 @@ export class CommandLine {
   }
 
   /**
-   * Parses the arguments after the command's name: the action word first when the spec has `actions`, then the flags,
-   * with no positional argument. A line the spec does not take throws a `UsageError`.
+   * Parses the arguments after the command's name: the action word first when the spec has `actions`, then the flags
+   * and the spec's `positionals`. A line the spec does not take throws a `UsageError`.
    */
   public parse(args: readonly string[]): CommandArgs {
     const { actions } = this.spec;
@@ -57,15 +57,31 @@ export class CommandLine {
       rest = others;
     }
 
+    const names = this.spec.positionals ?? [];
     let flags: CommandArgs["flags"];
+    let positionals: readonly string[];
 
     try {
-      flags = parseArgs({ args: [...rest], options: this.options(), allowPositionals: false, strict: true }).values;
+      const parsed = parseArgs({
+        args: [...rest],
+        options: this.options(),
+        allowPositionals: names.length > 0,
+        strict: true,
+      });
+
+      flags = parsed.values;
+      positionals = parsed.positionals;
     } catch (error) {
       throw new UsageError(errorMessage(error));
     }
 
-    return new CommandArgs(this.spec, action, flags);
+    if (positionals.length > names.length) {
+      throw new UsageError(
+        `takes at most ${names.map((name) => `<${name}>`).join(" ")}, not ${positionals.length} arguments; put an argument with spaces in quotes`,
+      );
+    }
+
+    return new CommandArgs(this.spec, action, flags, positionals);
   }
 
   private options(): CommandOptions {

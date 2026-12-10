@@ -40,6 +40,7 @@ export class AiSdkAdapter implements LlmAdapter {
       maxRetries: options.maxRetries ?? AiSdkAdapter.DEFAULT_MAX_RETRIES,
       identity: options.identity,
       formatOnEveryCall: options.formatOnEveryCall ?? false,
+      streamsEveryCall: options.streamsEveryCall ?? false,
     };
   }
 
@@ -60,6 +61,7 @@ export class AiSdkAdapter implements LlmAdapter {
       ...(settings.maxRetries === undefined ? {} : { maxRetries: settings.maxRetries }),
       identity: (sessionId) => adapter.sessionIdentity(sessionId, settings),
       formatOnEveryCall: adapter.formatOnEveryCall(settings),
+      streamsEveryCall: adapter.streamsEveryCall(),
       contextWindow: (signal) => adapter.contextWindow(settings, signal),
     });
   }

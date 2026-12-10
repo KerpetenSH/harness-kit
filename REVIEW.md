@@ -23,7 +23,7 @@ How Kerpeten's reviewer reviews a change to harness-kit, the package `@kerpetens
 - A kit decorator is also the component decorator: it registers its class under a name by itself. Report a design that needs `@Service()` beside a kit decorator, a class registered from outside its decorator, or a component without a name.
 - The container's `instances` are for values it cannot build itself. Report an API that takes a component, or a list of components, through them.
 - A run component is reached with `@Use` only. Report a change that lets `@Inject` or the container hand one out.
-- A run whose permission group misses a permission of one of its tools does not start. Report a change that hides the tool, or starts the run, instead.
+- A run whose permission group misses a permission of one of its tools does not start. Report a change that hides the tool, or starts the run, instead. The one exception is a harness that sets `toolsByGrant: true` itself: its tool is hidden, the run logs it and `admit` gets the gap. Report a change that makes hiding the default or hides a tool without the log.
 - The kit gives no capability and no permission that is broader than one job, such as one that lets a tool start any program.
 - New code adds no static method: `static` is only for `static readonly` constants. A helper is a private instance method, and pure logic goes to a value object or a `-utils.ts` function.
 

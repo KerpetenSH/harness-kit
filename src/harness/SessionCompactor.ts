@@ -1,4 +1,4 @@
-import type { CallUsage, LlmSession } from "../llm/types/llm.ts";
+import type { CallUsage, ResumableSession } from "../llm/types/llm.ts";
 import { ContextGauge } from "./ContextGauge.ts";
 import type { Notebook } from "./Notebook.ts";
 import type { CheckpointOutcome, Compaction } from "./types/harness.ts";
@@ -100,7 +100,7 @@ export class SessionCompactor<Note> {
    * already a shortened one.
    */
   public async checkpoint(
-    session: Required<LlmSession>,
+    session: ResumableSession,
     signal: AbortSignal,
     refused: boolean,
   ): Promise<CheckpointOutcome> {

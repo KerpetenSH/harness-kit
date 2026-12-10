@@ -36,14 +36,16 @@ export interface ToolPhaseHooks {
   readonly shouldStop: () => boolean;
   readonly onUsage: (usage: CallUsage) => void;
   readonly onStepError?: (usage: CallUsage) => void;
+  /** Gets the text the model writes, piece by piece as it arrives. A session that cannot stream never calls it. */
+  readonly onText?: (delta: string) => void;
 }
 
 /**
- * How the tool phase ended. `cutOff` says that the model's last step ran into its output limit before it called a tool
- * or finished its reply, so the phase ended although the model did not end it.
+ * How the tool phase ended. `cutOff`: the last step ran into the output limit before it called a tool or finished
+ * its reply. `text`: what the model wrote in its last step, when that step called no tool.
  */
 export type ToolPhaseOutcome =
-  | { readonly ok: true; readonly steps: number; readonly cutOff?: boolean }
+  | { readonly ok: true; readonly steps: number; readonly cutOff?: boolean; readonly text?: string }
   | {
       readonly ok: false;
       readonly kind: SessionFailureKind;
@@ -82,6 +84,17 @@ export type SummaryOutcome =
       readonly sentChars?: number;
     };
 
+/** The text the model wrote when `reply` asked it, or why the call gave none. */
+export type ReplyOutcome =
+  | { readonly ok: true; readonly text: string; readonly usage: CallUsage }
+  | { readonly ok: false; readonly kind: SessionFailureKind; readonly error: string; readonly usage: CallUsage };
+
+/** What a session holds, as JSON. Only a session of the same `kind` reads `state` and goes on from it. */
+export interface SessionRecord {
+  readonly kind: string;
+  readonly state: unknown;
+}
+
 /**
  * One user message of a session. A `stable` message stays the same for many requests, such as the diff a session
  * works on: the stable messages a session starts with, right after the context, are its stable start, and a session
@@ -115,6 +128,11 @@ export interface SessionInput {
    * (`closingAnswer`). Without it the tool steps send no format.
    */
   readonly output?: z.ZodType<unknown>;
+  /**
+   * The record of an earlier session to go on from. The session starts with the record's messages, its context
+   * included, and `context` is not sent. A record of another kind throws.
+   */
+  readonly record?: SessionRecord;
 }
 
 export interface LlmSession {
@@ -157,7 +175,18 @@ export interface LlmSession {
    * the model and the results of the tools it called. An empty text when the session holds no step.
    */
   recent?(maxChars: number): string;
+  /**
+   * Asks the model for a text that answers `request`, without a tool call, and adds the request and the reply to the
+   * session. A reply without text is a failure and adds nothing.
+   */
+  reply?(request: string, signal: AbortSignal, onText?: (delta: string) => void): Promise<ReplyOutcome>;
+  /** What the session holds now, to start a later session from (`SessionInput.record`). */
+  record?(): SessionRecord;
+  /** Replaces the tools the session offers the model, from its next request on. */
+  retool?(tools: readonly ToolSpec[]): void;
 }
+
+export type ResumableSession = LlmSession & Required<Pick<LlmSession, "send" | "summarize" | "restart" | "recent">>;
 
 export interface LlmAdapter {
   readonly provider: string;

@@ -85,8 +85,13 @@ export class HarnessWiring {
     return needs;
   }
 
-  /** The permissions a run of the harness cannot start without: those of its tools' required uses. */
+  /**
+   * The permissions a run of the harness cannot start without: those of its tools' required uses, and none for a
+   * harness with `toolsByGrant`.
+   */
   public static required(harness: HarnessClass): readonly string[] {
+    if (harnessSpec(harness).toolsByGrant === true) return [];
+
     return [
       ...new Set(
         HarnessWiring.needs(harness)
@@ -102,8 +107,8 @@ export class HarnessWiring {
   }
 
   /**
-   * Refuses a grant that misses a required permission of any of the harnesses, and returns the optional uses it does
-   * not give.
+   * Refuses a grant that misses a permission one of the harnesses cannot start without, and returns the uses it does
+   * not give in the others: the optional ones, and those that hide a tool of a harness with `toolsByGrant`.
    */
   public static admit(harnesses: readonly HarnessClass[], grant: PermissionGrant): readonly OptionalGap[] {
     const missing = new Set<string>();
@@ -122,7 +127,14 @@ export class HarnessWiring {
 
         const { harness: name, tool, capability, permission } = need;
 
-        gaps.push({ harness: name, tool, capability, permission, group: grant.group });
+        gaps.push({
+          harness: name,
+          tool,
+          capability,
+          permission,
+          group: grant.group,
+          ...(need.required ? { hidesTool: true as const } : {}),
+        });
       }
     }
 
