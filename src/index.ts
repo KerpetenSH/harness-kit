@@ -49,6 +49,7 @@ export { RunKey } from "./run/RunKey.ts";
 export { RunScope } from "./run/RunScope.ts";
 export { runKey } from "./run/run-utils.ts";
 export * from "./run/types/run.ts";
+export { DirectorySkillSource } from "./skill/DirectorySkillSource.ts";
 export { SkillLibrary } from "./skill/SkillLibrary.ts";
 export { skillDigest, skillFrontmatter } from "./skill/skill-utils.ts";
 export * from "./skill/types/skill.ts";

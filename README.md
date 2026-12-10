@@ -114,6 +114,14 @@ const run = await harness.runText(request, {
 
 Interceptors run in the order of the list. `before` answers `{ allow: true }`, `{ deny: text }` or `{ rewrite: input }`. The first deny ends the call: the tool does not run and the model reads the text as the tool's error. A rewritten input goes to the next interceptor and then to the tool, which checks it against its schema like any input. `after` gives what the model is sent. A denied or rewritten call counts as a tool call and is logged with the interceptor's name. The time an interceptor takes counts against the run's deadlines unless it waits inside `offTheClock`. An interceptor that throws ends the run with its error. `run`, `runText`, `runWithNotes` and `open` take them; the tools of a notebook are not intercepted.
 
+Skills that ship as `SKILL.md` folders are read with the kit's directory source:
+
+```ts
+const library = new SkillLibrary({ sources: [new DirectorySkillSource({ origin: "plugin-git", path: skillsFolder })] });
+```
+
+Every folder directly in `path` that holds a `SKILL.md` is one skill, named as its folder. The source lists regular files only and follows no link, and the library checks sizes, digests and the frontmatter as for any source.
+
 The doc comments in the source are the reference.
 
 ## An example
