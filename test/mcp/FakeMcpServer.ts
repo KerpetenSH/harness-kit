@@ -1,6 +1,6 @@
 /**
- * An MCP server over standard input and output, for tests: one JSON-RPC message a line. `mode` is `plain`, `clash`
- * (two tools the kit gives one name), `broken` (ends at once with a line of error output) or `silent` (never answers).
+ * An MCP server over standard input and output, for tests. `mode` is `plain`, `clash` (two tools the kit gives one
+ * name), `paged` (three tools over two pages), `broken` (ends at once with error output) or `silent` (never answers).
  */
 export class FakeMcpServer {
   private static readonly TEXT = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
@@ -49,10 +49,18 @@ export class FakeMcpServer {
         serverInfo: { name: "fake", version: "1.0.0" },
       });
     } else if (method === "notifications/cancelled") this.cancelled.push(params.requestId);
-    else if (method === "tools/list") this.answer(id, { tools: this.tools() });
+    else if (method === "tools/list") this.answer(id, this.page(params.cursor));
     else if (method === "tools/call")
       this.call(id, String(params.name), (params.arguments ?? {}) as Record<string, unknown>);
     else if (id !== undefined) this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+  }
+
+  private page(cursor: unknown): unknown {
+    const tools = this.tools();
+
+    if (this.mode !== "paged") return { tools };
+
+    return cursor === undefined ? { tools: tools.slice(0, 1), nextCursor: "rest" } : { tools: tools.slice(1, 3) };
   }
 
   private tools(): unknown[] {
@@ -78,6 +86,8 @@ export class FakeMcpServer {
         properties: { ms: { type: "number" } },
         required: ["ms"],
       }),
+      named("mixed", "Gives data and an image."),
+      named("mute", "Fails without a word."),
       named("crash", "Ends the server without an answer."),
       named("state", "Tells the server's process id, its client and the calls that were cancelled."),
       named("read.file", "Has a name a model cannot call."),
@@ -100,12 +110,24 @@ export class FakeMcpServer {
     } else if (name === "fail") this.answer(id, { ...(text("it broke") as object), isError: true });
     else if (name === "picture") {
       this.answer(id, { content: [{ type: "image", data: "aGk=", mimeType: "image/png" }] });
-    } else if (name === "slow") setTimeout(() => this.answer(id, text("at last")), Number(input.ms));
+    } else if (name === "mixed") {
+      this.answer(id, {
+        content: [{ type: "image", data: "aGk=", mimeType: "image/png" }],
+        structuredContent: { n: 1 },
+      });
+    } else if (name === "mute") this.answer(id, { content: [], isError: true });
+    else if (name === "slow") setTimeout(() => this.answer(id, text("at last")), Number(input.ms));
     else if (name === "crash") process.exit(1);
     else if (name === "state") {
       this.answer(id, {
         content: [{ type: "text", text: "state" }],
-        structuredContent: { pid: process.pid, client: this.client, cancelled: this.cancelled },
+        structuredContent: {
+          pid: process.pid,
+          client: this.client,
+          cancelled: this.cancelled,
+          cwd: process.cwd(),
+          flag: process.env.KIT_FAKE_FLAG ?? null,
+        },
       });
     } else this.answer(id, text(`${name} ran`));
   }

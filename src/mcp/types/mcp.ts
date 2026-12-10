@@ -16,8 +16,8 @@ export interface McpHttpTransport {
 export type McpTransport = McpStdioTransport | McpHttpTransport;
 
 /**
- * What an `McpServer` is built with. `name` is a lowercase word, as in a permission: the server's tools are named
- * `<name>_<tool>` and need the permission `mcp:<name>`. `timeoutMs` bounds the start and every call; 30 s if left out.
+ * What an `McpServer` is built with. `name` is a lowercase word of at most 32 characters. A tool is named
+ * `<name>_<tool>`, cut at 64 characters, with `_` for each character a tool name cannot hold. `timeoutMs` is 30 s if left out.
  */
 export interface McpServerOptions {
   readonly name: string;
@@ -35,4 +35,11 @@ export interface SkippedMcpTool {
 export interface McpContentBlock {
   readonly type: string;
   readonly text?: string;
+}
+
+/** One tool as an MCP server lists it. */
+export interface ListedMcpTool {
+  readonly name: string;
+  readonly description?: string | undefined;
+  readonly inputSchema: unknown;
 }

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { capabilitySpec, HarnessApplication, PermissionGroupSet, Run, toolSpec } from "../../src/index.ts";
+import { capabilitySpec, HarnessApplication, PermissionGroupSet, Run, ToolError, toolSpec } from "../../src/index.ts";
 import { McpServer } from "../../src/mcp/index.ts";
 import { limits, log, mockClient, promptText, quietLogger } from "../harness-kit-utils.ts";
 import { McpTestHarness } from "./McpTestHarness.ts";
@@ -18,7 +18,9 @@ async function connected(mode = "plain", timeoutMs = 5000): Promise<McpServer> {
   return server;
 }
 
-async function state(server: McpServer): Promise<{ pid: number; client: unknown; cancelled: unknown[] }> {
+async function state(
+  server: McpServer,
+): Promise<{ pid: number; client: unknown; cancelled: unknown[]; cwd: string; flag: string | null }> {
   return (await server.call("state", {}, new AbortController().signal)) as never;
 }
 
@@ -38,6 +40,8 @@ describe("McpServer", () => {
       "fake_fail",
       "fake_picture",
       "fake_slow",
+      "fake_mixed",
+      "fake_mute",
       "fake_crash",
       "fake_state",
       "fake_read_file",
@@ -52,7 +56,7 @@ describe("McpServer", () => {
       { name: "mcp-fake", description: "The MCP server fake.", permission: "mcp:fake" },
     ]);
 
-    expect(toolSpec(server.tools[8] as never).description).toBe("The tool bare of the MCP server fake.");
+    expect(toolSpec(server.tools[10] as never).description).toBe("The tool bare of the MCP server fake.");
 
     expect(server.skipped).toEqual([
       {
@@ -122,11 +126,13 @@ describe("McpServer", () => {
     const server = await connected("plain", 300);
     const start = Date.now();
 
-    await expect(server.call("slow", { ms: 5000 }, new AbortController().signal)).rejects.toThrow(
-      "the MCP server fake failed the call of slow: ",
-    );
+    const late = await server.call("slow", { ms: 5000 }, new AbortController().signal).catch((error: unknown) => error);
 
+    expect(late).toBeInstanceOf(ToolError);
+    expect((late as ToolError).message).toMatch(/^the MCP server fake failed the call of slow: .*timed out/i);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(290);
     expect(Date.now() - start).toBeLessThan(2000);
+    expect(await server.call("echo", { text: "still here" }, new AbortController().signal)).toBe("you said still here");
 
     const patient = await connected("plain", 5000);
     const cancel = new AbortController();
@@ -144,13 +150,17 @@ describe("McpServer", () => {
   test("a server that crashes turns its calls into tool errors, and close ends the server's process", async () => {
     const crashing = await connected();
 
-    await expect(crashing.call("crash", {}, new AbortController().signal)).rejects.toThrow(
-      "the MCP server fake failed the call of crash: ",
-    );
+    const crashed = await crashing.call("crash", {}, new AbortController().signal).catch((error: unknown) => error);
 
-    await expect(crashing.call("echo", { text: "hi" }, new AbortController().signal)).rejects.toThrow(
-      "the MCP server fake is not running",
-    );
+    expect(crashed).toBeInstanceOf(ToolError);
+    expect((crashed as ToolError).message).toStartWith("the MCP server fake failed the call of crash: ");
+
+    const after = await crashing
+      .call("echo", { text: "hi" }, new AbortController().signal)
+      .catch((error: unknown) => error);
+
+    expect(after).toBeInstanceOf(ToolError);
+    expect((after as ToolError).message).toBe("the MCP server fake is not running");
 
     const closing = await connected();
     const { pid } = await state(closing);
@@ -162,6 +172,43 @@ describe("McpServer", () => {
 
     await expect(closing.call("echo", { text: "hi" }, new AbortController().signal)).rejects.toThrow(
       "the MCP server fake is not running",
+    );
+
+    await expect(closing.connect()).rejects.toThrow(
+      "the MCP server fake was closed; build a new McpServer to connect again",
+    );
+  });
+
+  test("reads every page of the tool list, and starts the program with the environment and the folder it is given", async () => {
+    const paged = fakeServer("paged");
+
+    opened.push(paged);
+    await paged.connect();
+
+    expect(paged.tools.map((tool) => toolSpec(tool).name)).toEqual(["fake_echo", "fake_sum", "fake_fail"]);
+
+    const placed = fakeServer("plain", 5000, { cwd: import.meta.dir, env: { KIT_FAKE_FLAG: "set" } });
+
+    opened.push(placed);
+    await placed.connect();
+
+    expect(await state(placed)).toMatchObject({ cwd: import.meta.dir, flag: "set" });
+    expect((await state(await connected())).flag).toBeNull();
+  });
+
+  test("gives data and other content together, and names a failure that has no message", async () => {
+    const server = await connected();
+    const signal = new AbortController().signal;
+
+    expect(await server.call("sum", { a: 1, b: 2 }, signal)).toEqual({ total: 3 });
+
+    expect(await server.call("mixed", {}, signal)).toEqual({
+      structuredContent: { n: 1 },
+      content: [{ type: "image", data: "aGk=", mimeType: "image/png" }],
+    });
+
+    await expect(server.call("mute", {}, signal)).rejects.toThrow(
+      "the MCP server fake failed the call of mute without a message",
     );
   });
 
@@ -180,7 +227,7 @@ describe("McpServer", () => {
       'the MCP server fake did not start: two tools become fake_a_b: "a.b" and "a b"; a tool name is unique',
     );
 
-    expect((await connected()).tools.length).toBe(9);
+    expect((await connected()).tools.length).toBe(11);
   });
 
   test("a server over HTTP is reached with the headers of its transport", async () => {
@@ -241,7 +288,13 @@ describe("McpServer", () => {
     const transport = { command: "true" };
 
     expect(() => new McpServer({ name: "My Server", transport })).toThrow(
-      'the MCP server name "My Server" is not a lowercase word of letters, digits and hyphens, like jira',
+      'the MCP server name "My Server" is not a lowercase word of at most 32 letters, digits and hyphens, like jira',
+    );
+
+    expect(() => new McpServer({ name: "a".repeat(33), transport })).toThrow("is not a lowercase word of at most 32");
+
+    expect(() => new McpServer({ name: "jira", transport: { command: "true", url: "http://localhost/mcp" } })).toThrow(
+      "the MCP server jira has a command and a url; a transport is one of the two",
     );
 
     expect(() => new McpServer({ name: "jira", transport, timeoutMs: 0 })).toThrow(

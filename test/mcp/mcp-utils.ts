@@ -1,13 +1,21 @@
 import { join } from "node:path";
-import { McpServer } from "../../src/mcp/index.ts";
+import { McpServer, type McpStdioTransport } from "../../src/mcp/index.ts";
 
 const FAKE = join(import.meta.dir, "FakeMcpServer.ts");
 
 /** An `McpServer` over the fake stdio server in `mode`, started with the Bun that runs the tests. */
-export function fakeServer(mode = "plain", timeoutMs = 5000, name = "fake"): McpServer {
+export function fakeServer(
+  mode = "plain",
+  timeoutMs = 5000,
+  extra: Omit<McpStdioTransport, "command" | "args"> = {},
+): McpServer {
   const program = `import { FakeMcpServer } from ${JSON.stringify(FAKE)}; await new FakeMcpServer(${JSON.stringify(mode)}).serve();`;
 
-  return new McpServer({ name, timeoutMs, transport: { command: process.execPath, args: ["-e", program] } });
+  return new McpServer({
+    name: "fake",
+    timeoutMs,
+    transport: { command: process.execPath, args: ["-e", program], ...extra },
+  });
 }
 
 /** Whether the process `pid` is gone, asked again for up to two seconds. */
