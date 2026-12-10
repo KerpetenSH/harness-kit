@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DirectorySkillSource, SkillLibrary, skillDigest, ToolError } from "../../src/index.ts";
@@ -23,6 +23,9 @@ put("loose.md", "A file beside the skill folders.\n");
 mkdirSync(join(root, "linked"));
 symlinkSync(join(root, "review/SKILL.md"), join(root, "linked/SKILL.md"));
 symlinkSync(join(root, "loose.md"), join(root, "review/link.md"));
+symlinkSync(join(root, "plain"), join(root, "review/aside"));
+put("locked/SKILL.md", manifest("locked", "Cannot be read."));
+chmodSync(join(root, "locked/SKILL.md"), 0o000);
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -49,6 +52,7 @@ describe("DirectorySkillSource", () => {
 
     expect(listing.skipped).toEqual([
       { origin: "plugin-git", path: "linked", reason: "linked/SKILL.md is not a regular file" },
+      { origin: "plugin-git", path: "locked", reason: "the skill cannot be read (EACCES)" },
       {
         origin: "plugin-git",
         path: "notes",
@@ -63,12 +67,16 @@ describe("DirectorySkillSource", () => {
     await library.open();
 
     expect(library.catalog().text).toBe("plugin-git:review: Reviews code.");
-    expect(library.skipped.map((skill) => skill.path)).toEqual(["linked", "notes"]);
+    expect(library.skipped.map((skill) => skill.path)).toEqual(["linked", "locked", "notes"]);
     expect(await library.readText("plugin-git:review", "docs/rules.md")).toBe("Be kind.\n");
 
     put("review/SKILL.md", manifest("review", "Does something else."));
 
     await expect(library.read("plugin-git:review")).rejects.toBeInstanceOf(ToolError);
+
+    expect(library.uses()).toMatchObject([{ id: "plugin-git:review", closed: expect.any(String) }]);
+
+    await expect(library.readText("plugin-git:review", "docs/rules.md")).rejects.toBeInstanceOf(ToolError);
 
     put("review/SKILL.md", manifest("review", "Reviews code."));
   });
@@ -102,5 +110,34 @@ describe("DirectorySkillSource", () => {
     await expect(source().read(skill, { path: "link.md", size: 1 })).rejects.toThrow(
       "review/link.md is not a regular file in the skills folder",
     );
+
+    await expect(source().read(skill, { path: "aside/readme.md", size: 1 })).rejects.toThrow(
+      "review/aside/readme.md is not a regular file in the skills folder",
+    );
+  });
+
+  test("a read of a path that leaves the skill's folder is refused, whoever asks", async () => {
+    const skill = {
+      origin: "plugin-git",
+      id: "plugin-git:review",
+      path: "review",
+      name: "review",
+      description: "x",
+      files: [],
+    };
+
+    await expect(source().read(skill, { path: "../loose.md", size: 1 })).rejects.toThrow(
+      "review/../loose.md is not a regular file in the skills folder",
+    );
+
+    await expect(source().read({ ...skill, path: ".." }, { path: "passwd", size: 1 })).rejects.toThrow(
+      "../passwd is not a regular file in the skills folder",
+    );
+
+    expect(new TextDecoder().decode(await source().read(skill, { path: "docs/rules.md", size: 9 }))).toBe("Be kind.\n");
+  });
+
+  test("a source without a path is refused where it is built", () => {
+    expect(() => source("")).toThrow('the skills folder of plugin-git has no path; pass "." for the working directory');
   });
 });

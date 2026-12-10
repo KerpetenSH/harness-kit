@@ -136,7 +136,7 @@ Skills that ship as `SKILL.md` folders are read with the kit's directory source:
 const library = new SkillLibrary({ sources: [new DirectorySkillSource({ origin: "plugin-git", path: skillsFolder })] });
 ```
 
-Every folder directly in `path` that holds a `SKILL.md` is one skill, named as its folder. The source lists regular files only and follows no link, and the library checks sizes, digests and the frontmatter as for any source.
+Every folder directly in `path` that holds a `SKILL.md` is one skill, named as its folder. The source lists and reads regular files inside `path` only: a link inside it is not followed and a path that leaves it is refused. `path` itself may be a link. A skill that cannot be read is left out with its reason and the others still load. The library checks sizes, digests and the frontmatter as for any source.
 
 An MCP server's tools become kit tools through the `mcp` entry point:
 

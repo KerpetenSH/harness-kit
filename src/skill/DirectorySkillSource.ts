@@ -1,10 +1,10 @@
 import type { Stats } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { constants } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { SkillLibrary } from "./SkillLibrary.ts";
 import { skillDigest, skillFrontmatter } from "./skill-utils.ts";
 import type {
-  DirectorySkillRead,
   DirectorySkillSourceOptions,
   ListedSkill,
   SkillEntry,
@@ -16,7 +16,7 @@ import type {
 
 /**
  * Skills from a folder on disk: every folder directly in it that holds a `SKILL.md` is one skill, named as its folder.
- * It lists regular files only, so a link is never followed, and its messages name paths inside the folder only.
+ * It lists and reads regular files inside the folder only, follows no link in it, and its messages name no other path.
  */
 export class DirectorySkillSource implements SkillSource {
   public readonly origin: string;
@@ -24,6 +24,10 @@ export class DirectorySkillSource implements SkillSource {
   private readonly decoder = new TextDecoder("utf-8", { fatal: true });
 
   public constructor(options: DirectorySkillSourceOptions) {
+    if (typeof options.path !== "string" || options.path.trim() === "") {
+      throw new Error(`the skills folder of ${options.origin} has no path; pass "." for the working directory`);
+    }
+
     this.origin = options.origin;
     this.root = resolve(options.path);
   }
@@ -33,12 +37,13 @@ export class DirectorySkillSource implements SkillSource {
     const skipped: SkippedSkill[] = [];
 
     for (const name of await this.folders()) {
-      const read = await this.skill(name);
+      try {
+        const skill = await this.skill(name, skipped);
 
-      if (read === undefined) continue;
-
-      if (read.ok) skills.push(read.skill);
-      else skipped.push({ origin: this.origin, path: name, reason: read.reason });
+        if (skill !== undefined) skills.push(skill);
+      } catch (error) {
+        skipped.push({ origin: this.origin, path: name, reason: `the skill cannot be read (${this.code(error)})` });
+      }
     }
 
     return { skills, skipped };
@@ -46,16 +51,19 @@ export class DirectorySkillSource implements SkillSource {
 
   public async read(skill: SkillEntry, file: SkillFile): Promise<Uint8Array> {
     const shown = `${skill.path}/${file.path}`;
-    const path = join(this.root, skill.path, file.path);
-    const stats = await this.stats(path);
+    const max = SkillLibrary.LIMITS.maxSkillBytes;
+    let bytes: Uint8Array | "large" | undefined;
 
-    if (stats === undefined || !stats.isFile()) throw new Error(`${shown} is not a regular file in the skills folder`);
-
-    if (stats.size > SkillLibrary.LIMITS.maxSkillBytes) {
-      throw new Error(`${shown} is larger than ${SkillLibrary.LIMITS.maxSkillBytes} bytes`);
+    try {
+      bytes = await this.bytes(shown.split("/"), max);
+    } catch (error) {
+      throw new Error(`${shown} cannot be read (${this.code(error)})`);
     }
 
-    return new Uint8Array(await readFile(path));
+    if (bytes === undefined) throw new Error(`${shown} is not a regular file in the skills folder`);
+    if (bytes === "large") throw new Error(`${shown} is larger than ${max} bytes`);
+
+    return bytes;
   }
 
   private async folders(): Promise<readonly string[]> {
@@ -71,63 +79,115 @@ export class DirectorySkillSource implements SkillSource {
     }
   }
 
-  private async skill(name: string): Promise<DirectorySkillRead | undefined> {
+  private async skill(name: string, skipped: SkippedSkill[]): Promise<ListedSkill | undefined> {
     const folder = join(this.root, name);
-    const manifest = join(folder, SkillLibrary.MANIFEST);
     const shown = `${name}/${SkillLibrary.MANIFEST}`;
     const max = SkillLibrary.LIMITS.maxSkillBytes;
-    const stats = await this.stats(manifest);
+    const skip = (reason: string): undefined => void skipped.push({ origin: this.origin, path: name, reason });
+    const direct = await readdir(folder, { withFileTypes: true });
+    const manifest = direct.find((entry) => entry.name === SkillLibrary.MANIFEST);
 
-    if (stats === undefined) return undefined;
-    if (!stats.isFile()) return { ok: false, reason: `${shown} is not a regular file` };
-    if (stats.size > max) return { ok: false, reason: `${shown} is larger than ${max} bytes` };
+    if (manifest === undefined) return undefined;
 
-    const bytes = new Uint8Array(await readFile(manifest));
+    const bytes = manifest.isFile() ? await this.bytes([name, SkillLibrary.MANIFEST], max) : undefined;
+
+    if (bytes === undefined) return skip(`${shown} is not a regular file`);
+    if (bytes === "large") return skip(`${shown} is larger than ${max} bytes`);
+
     let text: string;
 
     try {
       text = this.decoder.decode(bytes);
     } catch {
-      return { ok: false, reason: `${shown} is not UTF-8 text` };
+      return skip(`${shown} is not UTF-8 text`);
     }
 
     const frontmatter = skillFrontmatter(text);
 
-    if (!frontmatter.ok) return { ok: false, reason: `${shown}: ${frontmatter.reason}` };
+    if (!frontmatter.ok) return skip(`${shown}: ${frontmatter.reason}`);
 
     if (frontmatter.name !== name) {
-      return {
-        ok: false,
-        reason: `${shown}: the name ${JSON.stringify(frontmatter.name)} is not the name of its folder, ${JSON.stringify(name)}`,
-      };
+      return skip(
+        `${shown}: the name ${JSON.stringify(frontmatter.name)} is not the name of its folder, ${JSON.stringify(name)}`,
+      );
     }
+
+    const inside = await this.inside(folder);
+
+    if (inside === undefined) return skip(`the skill has more than ${SkillLibrary.LIMITS.maxFiles} files`);
 
     const files: SkillFile[] = [];
 
-    for (const entry of await readdir(folder, { withFileTypes: true, recursive: true })) {
-      if (!entry.isFile()) continue;
-
-      if (files.length === SkillLibrary.LIMITS.maxFiles) {
-        return { ok: false, reason: `the skill has more than ${SkillLibrary.LIMITS.maxFiles} files` };
-      }
-
-      const path = join(entry.parentPath, entry.name);
-      const inside = relative(folder, path).split(sep).join("/");
-
-      if (inside === SkillLibrary.MANIFEST) {
-        files.push({ path: inside, size: bytes.byteLength, digest: skillDigest(bytes) });
+    for (const path of inside) {
+      if (path === SkillLibrary.MANIFEST) {
+        files.push({ path, size: bytes.byteLength, digest: skillDigest(bytes) });
 
         continue;
       }
 
-      const size = (await this.stats(path))?.size;
+      const stats = await this.stats(join(folder, ...path.split("/")));
 
-      if (size !== undefined) files.push({ path: inside, size });
+      if (stats?.isFile() === true) files.push({ path, size: stats.size });
     }
 
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-    return { ok: true, skill: { path: name, name, description: frontmatter.description, files } };
+    return { path: name, name, description: frontmatter.description, files };
+  }
+
+  /**
+   * The paths of the regular files in `folder` and the folders in it, with `/` between their parts; `undefined` when
+   * there are more than the file limit. A link is not a folder here, so the walk never leaves `folder`.
+   */
+  private async inside(folder: string): Promise<readonly string[] | undefined> {
+    const found: string[] = [];
+    const waiting = [""];
+
+    for (let at = waiting.shift(); at !== undefined; at = waiting.shift()) {
+      for (const entry of await readdir(join(folder, ...at.split("/")), { withFileTypes: true })) {
+        const path = at === "" ? entry.name : `${at}/${entry.name}`;
+
+        if (entry.isDirectory()) waiting.push(path);
+
+        if (!entry.isFile()) continue;
+
+        if (found.length === SkillLibrary.LIMITS.maxFiles) return undefined;
+
+        found.push(path);
+      }
+    }
+
+    return found;
+  }
+
+  /**
+   * The bytes of the regular file at `segments` inside the folder, `"large"` when it holds more than `max` bytes, and
+   * `undefined` when the segments leave the folder, pass a link or name no regular file. It reads the file it checked.
+   */
+  private async bytes(segments: readonly string[], max: number): Promise<Uint8Array | "large" | undefined> {
+    if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || /[\\/\0]/.test(segment))) {
+      return undefined;
+    }
+
+    try {
+      const path = join(await realpath(this.root), ...segments);
+      const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+
+      try {
+        const stats = await handle.stat();
+
+        if (!stats.isFile() || (await realpath(path)) !== path) return undefined;
+        if (stats.size > max) return "large";
+
+        return new Uint8Array(await handle.readFile());
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR", "ELOOP"].includes(this.code(error))) return undefined;
+
+      throw error;
+    }
   }
 
   private async stats(path: string): Promise<Stats | undefined> {
@@ -136,7 +196,7 @@ export class DirectorySkillSource implements SkillSource {
     } catch (error) {
       if (this.code(error) === "ENOENT" || this.code(error) === "ENOTDIR") return undefined;
 
-      throw new Error(`a file of the skills folder of ${this.origin} cannot be read (${this.code(error)})`);
+      throw error;
     }
   }
 

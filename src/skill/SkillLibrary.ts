@@ -126,7 +126,7 @@ export class SkillLibrary {
     return this.failed;
   }
 
-  /** Lists every source once. No file body is read. A library is opened once, and is open when this has ended. */
+  /** Lists every source once. The library reads no file body; a source may read each `SKILL.md` to list it. A library is opened once. */
   public async open(): Promise<void> {
     if (this.opening) throw new Error("the skill library is already open");
 

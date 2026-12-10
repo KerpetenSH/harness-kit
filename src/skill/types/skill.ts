@@ -117,8 +117,3 @@ export interface DirectorySkillSourceOptions {
   readonly origin: string;
   readonly path: string;
 }
-
-/** One skill folder as a `DirectorySkillSource` read it: the listed skill, or the reason it is left out. */
-export type DirectorySkillRead =
-  | { readonly ok: true; readonly skill: ListedSkill }
-  | { readonly ok: false; readonly reason: string };
