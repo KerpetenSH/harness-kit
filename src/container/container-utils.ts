@@ -9,6 +9,7 @@ import { CapabilityUses } from "../capability/CapabilityUses.ts";
 import { harnessSpec } from "../harness/Harness.decorator.ts";
 import { UnmarkedClassError } from "../metadata/UnmarkedClassError.ts";
 import type { RunClass } from "../run/types/run.ts";
+import { toolSpec } from "../tool/Tool.decorator.ts";
 import { FlowTree } from "../workflow/FlowTree.ts";
 import type { PartClass } from "../workflow/types/workflow.ts";
 import { workflowSpec } from "../workflow/Workflow.decorator.ts";
@@ -164,4 +165,23 @@ export function normalizeOverrides(
   overrides: Readonly<Record<string, object>> | readonly ComponentOverride[] | undefined,
 ): Record<string, object> | undefined {
   return overrides === undefined ? undefined : resolveOverrideMap(overrides);
+}
+
+/** One problem for every tool name that two of `components` share; a tool name is unique in a program. */
+export function toolNameClashes(components: readonly Class[]): readonly string[] {
+  const owners = new Map<string, Class>();
+  const problems: string[] = [];
+
+  for (const component of components) {
+    const name = readOptionalSpec(() => toolSpec(component))?.name;
+
+    if (name === undefined) continue;
+
+    const first = owners.get(name);
+
+    if (first === undefined) owners.set(name, component);
+    else problems.push(`two tools are named ${name}: ${first.name} and ${component.name}`);
+  }
+
+  return problems;
 }

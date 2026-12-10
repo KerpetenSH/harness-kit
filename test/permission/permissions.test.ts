@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { PermissionGroupError, type PermissionGroupMap, PermissionGroupSet, type Run } from "../../src/index.ts";
+import {
+  HarnessApplication,
+  harnessSpec,
+  PermissionGroupError,
+  type PermissionGroupMap,
+  PermissionGroupSet,
+  type Run,
+} from "../../src/index.ts";
 import { Builds } from "../capability/Builds.ts";
 import { Reader } from "../capability/Reader.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
 import { GroupTestHarness } from "../harness/GroupTestHarness.ts";
-import { bodies, buildingRun, resetRecords } from "../harness-kit-utils.ts";
+import { bodies, buildingRun, quietLogger, resetRecords } from "../harness-kit-utils.ts";
 
 const groups = new PermissionGroupSet({ read: ["repo:read"] });
 
@@ -73,5 +80,46 @@ describe("permission groups", () => {
     await toolbox.execute("grep", { pattern: "y" });
 
     expect(Builds.made).toEqual(["search", "reader"]);
+  });
+
+  test("with gives a new set with permissions added to its groups and leaves the first one as it was", () => {
+    const added = groups.with({ read: ["repo:search", "repo:read"] });
+
+    expect(added).not.toBe(groups);
+    expect(added.grant("read")).toEqual({ group: "read", every: false, permissions: ["repo:read", "repo:search"] });
+    expect(groups.grant("read")).toEqual({ group: "read", every: false, permissions: ["repo:read"] });
+    expect(groups.with({}).declared).toEqual(groups.declared);
+  });
+
+  test("with refuses a group the set does not have unless it is told to create it, and never takes all", () => {
+    const unknown = (): PermissionGroupSet => groups.with({ build: ["repo:search"] });
+
+    expect(unknown).toThrow(PermissionGroupError);
+
+    expect(unknown).toThrow(
+      'unknown permission group "build"; known groups: all, read. Pass { create: true } to add a group',
+    );
+
+    const created = groups.with({ build: ["repo:search"], read: ["repo:search"] }, { create: true });
+
+    expect(created.names).toEqual(["all", "read", "build"]);
+    expect(created.grant("build")).toEqual({ group: "build", every: false, permissions: ["repo:search"] });
+    expect(groups.names).toEqual(["all", "read"]);
+
+    expect(() => groups.with({ all: ["repo:read"] } as unknown as PermissionGroupMap, { create: true })).toThrow(
+      'the permission group "all" is built in and gives every permission already',
+    );
+  });
+
+  test("a set with an added permission that no harness uses still stops the start of a program", async () => {
+    const app = await HarnessApplication.create({
+      components: [GroupTestHarness, Reader, SearchCapability, ...harnessSpec(GroupTestHarness).tools],
+      permissionGroups: groups.with({ read: ["plugin:gone"] }),
+      logger: quietLogger(),
+    });
+
+    expect(app.start()).rejects.toThrow(
+      "permission group read lists the permission plugin:gone, which no harness lists",
+    );
   });
 });

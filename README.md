@@ -31,7 +31,7 @@ A class that does work is a component. A decorator marks it, the container build
 | Capability | `@Capability({ name?, description?, permission?, scope? })` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, and can give the program an input on its standard input). With `scope: "run"` it is built once per run. |
 | Service | `@Service(name)` or `@Service({ scope: Scope.PROTOTYPE })` from `@asenajs/ioc` | Logic with no outside reach: singleton by default, or per-run with `Scope.PROTOTYPE`. |
 | Tool | `@Tool({ name?, description, input })` | Something a model can call. `input` is a zod schema. A name is 1 to 64 letters, digits, `_` or `-`. |
-| Harness | `@Harness({ name?, tools, permissions?, output?, finalizeRequest? })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
+| Harness | `@Harness({ name?, tools, permissions?, output?, finalizeRequest?, toolsByGrant? })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
 | Workflow | `@Workflow({ name?, description, flow? / steps?, command? })`, `extends WorkflowBase` / `FlowWorkflowBase` | A workflow over one state, with branching/parallel `flow(...)` or `define()`. With a `command` it is a command of a CLI. |
 
 A class takes another through a field:
@@ -85,6 +85,17 @@ const GreetTool = defineTool({
 ```
 
 `defineTool` gives a tool class and `defineCapability` a capability class, the same as the decorators do: the tool goes into `@Harness({ tools })`, and its `uses` and `optionalUses` follow the rules of `@Use`. `inputJsonSchema` takes a JSON Schema in place of `input`; it is converted once, and one that cannot be read throws where the tool is defined.
+
+Tools that are only known when the program starts go into a harness through a function, and their permissions into the groups through `with`:
+
+```ts
+@Harness({ tools: () => [...CORE_TOOLS, ...plugins.tools], toolsByGrant: true })
+export class CodingHarness extends HarnessBase<Request, never> {}
+
+const groups = new PermissionGroupSet({ plan: ["files:read"], build: ["files:read", "files:write"] }).with({ build: ["mcp:jira"] });
+```
+
+The kit calls the function once, when the harness's tools are first read, which is at `HarnessApplication.create` at the latest: fill the list before that. The startup checks, the derived permissions and `toolsByGrant` see the added tools. Two tools with one name stop the program at `create`, with an error that names both classes. `with` gives a new set and leaves the first as it was; a group the set does not have is refused unless `{ create: true }` is passed.
 
 An interceptor stands around every tool call of a run, whoever wrote the tool:
 

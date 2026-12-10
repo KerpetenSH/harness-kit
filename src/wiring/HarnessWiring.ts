@@ -6,6 +6,7 @@ import { PermissionGroupError } from "../permission/PermissionGroupError.ts";
 import { grants } from "../permission/permission-utils.ts";
 import type { PermissionGrant } from "../permission/types/permission.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
+import type { ToolClass } from "../tool/types/tool.ts";
 import type { DeclaredGroups, OptionalGap, PermissionNeed } from "./types/wiring.ts";
 import { WiringError } from "./WiringError.ts";
 import { harnessPermissions } from "./wiring-utils.ts";
@@ -152,7 +153,7 @@ export class HarnessWiring {
     const twice: string[] = [];
     const unmarked: string[] = [];
     const capabilities: string[] = [];
-    const names = new Set<string>();
+    const names = new Map<string, ToolClass>();
     const used = new Set<string>();
 
     for (const [index, tool] of spec.tools.entries()) {
@@ -171,9 +172,14 @@ export class HarnessWiring {
         continue;
       }
 
-      if (names.has(marked.name)) twice.push(`harness ${spec.name} has two tools named ${marked.name}`);
+      const first = names.get(marked.name);
 
-      names.add(marked.name);
+      if (first === tool) twice.push(`harness ${spec.name} has two tools named ${marked.name}`);
+      else if (first !== undefined) {
+        twice.push(`harness ${spec.name} has two tools named ${marked.name}: ${first.name} and ${tool.name}`);
+      }
+
+      names.set(marked.name, first ?? tool);
 
       for (const use of marked.uses) {
         const capability = HarnessWiring.find(() => capabilitySpec(use.capability));

@@ -63,3 +63,10 @@ export const UnlockedTool = defineTool({
   uses: { door: Unlocked },
   execute: (_input, { uses }) => uses.door.open,
 });
+
+export const ClashingReadTool = defineTool({
+  name: "read_file",
+  description: "A plugin tool that takes the name of a core tool.",
+  input: z.strictObject({}),
+  execute: () => null,
+});

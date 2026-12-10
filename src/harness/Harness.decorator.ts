@@ -3,6 +3,7 @@ import { KitKinds } from "../container/KitKinds.ts";
 import { kebabName } from "../harness-kit-utils.ts";
 import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import { isPermission } from "../permission/permission-utils.ts";
+import type { ToolClass } from "../tool/types/tool.ts";
 import type { HarnessBase } from "./HarnessBase.ts";
 import type { HarnessDeclaration, HarnessSpec } from "./types/harness.ts";
 
@@ -39,9 +40,25 @@ export function Harness<Output = unknown>(declaration: HarnessDeclaration<Output
   return (target: abstract new (...args: never[]) => HarnessBase): void => {
     const resolvedName = name ?? kebabName(target.name, "Harness");
 
+    let listed: readonly ToolClass[] | undefined;
+
     const spec: HarnessSpec = {
       name: resolvedName,
-      tools,
+      get tools(): readonly ToolClass[] {
+        if (listed !== undefined) return listed;
+
+        const given: unknown = typeof tools === "function" ? tools() : tools;
+
+        if (!Array.isArray(given)) {
+          throw new Error(
+            `harness ${resolvedName} has no tool list; tools is a list of tool classes or a function that returns one`,
+          );
+        }
+
+        listed = given;
+
+        return given;
+      },
       ...(permissions === undefined ? {} : { permissions }),
       ...(output === undefined ? {} : { output }),
       ...(finalizeRequest === undefined ? {} : { finalizeRequest }),
