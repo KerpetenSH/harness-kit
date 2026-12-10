@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { HarnessEvents } from "../../src/index.ts";
-import { limits, log, mockClient, noRun } from "../harness-kit-utils.ts";
+import { capturingLogger, limits, log, mockClient, noRun } from "../harness-kit-utils.ts";
 import { ChatTestHarness } from "./ChatTestHarness.ts";
 import { TestHarness } from "./TestHarness.ts";
 
@@ -100,5 +100,104 @@ describe("the events of a run", () => {
     await expect(thrown({ onToolEnd: fail })).rejects.toBe(broken);
     await expect(thrown({ onStep: fail })).rejects.toBe(broken);
     await expect(thrown({ onText: fail })).rejects.toBe(broken);
+  });
+});
+
+describe("several listeners of a run", () => {
+  test("each is told every event, in the order of the list", async () => {
+    const mock = mockClient([{ toolCalls: [read("a.ts")], text: "Look." }, { text: "done" }]);
+    const seen: string[] = [];
+
+    const named = (name: string): HarnessEvents => ({
+      onText: (delta) => seen.push(`${name} text:${delta}`),
+      onToolStart: (call) => seen.push(`${name} start:${call.name}`),
+      onToolEnd: (call) => seen.push(`${name} end:${call.name}`),
+    });
+
+    await new ChatTestHarness().runText("demo", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+      events: [named("display"), named("audit"), { onStep: () => seen.push("counter step") }],
+    });
+
+    expect(seen).toEqual([
+      "display text:Look.",
+      "audit text:Look.",
+      "display start:read_file",
+      "audit start:read_file",
+      "display end:read_file",
+      "audit end:read_file",
+      "counter step",
+      "display text:done",
+      "audit text:done",
+      "counter step",
+    ]);
+  });
+
+  test("an isolated listener that throws is named in a warning and dropped, and the run and the others go on", async () => {
+    const mock = mockClient([{ toolCalls: [read("a.ts"), read("b.ts")] }, { text: "done" }]);
+    const captured = capturingLogger();
+    const seen: string[] = [];
+
+    const broken: HarnessEvents = {
+      name: "audit",
+      isolate: true,
+      onToolStart: (call) => {
+        seen.push(`audit start:${JSON.stringify(call.input)}`);
+
+        throw new Error("the audit file is gone");
+      },
+      onToolEnd: () => seen.push("audit end"),
+    };
+
+    const run = await new ChatTestHarness().runText("demo", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log: captured.log,
+      events: [broken, { onToolStart: (call) => seen.push(`display start:${JSON.stringify(call.input)}`) }],
+    });
+
+    expect(run).toMatchObject({ value: "done", partialReason: undefined, toolCalls: 2 });
+
+    expect(seen).toEqual([
+      'audit start:{"path":"a.ts"}',
+      'display start:{"path":"a.ts"}',
+      'display start:{"path":"b.ts"}',
+    ]);
+
+    expect(captured.lines.filter((line) => line.level === "warn")).toEqual([
+      {
+        level: "warn",
+        message: "event listener dropped",
+        fields: { harness: "chat", listener: "audit", event: "onToolStart", error: "the audit file is gone" },
+      },
+    ]);
+  });
+
+  test("a listener that is not isolated still ends the run with its error, in a list too", async () => {
+    const mock = mockClient([{ toolCalls: [read("a.ts")] }, { text: "done" }]);
+
+    const run = new ChatTestHarness().runText("demo", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+      events: [
+        { isolate: true, onToolStart: () => undefined },
+        {
+          onToolStart: () => {
+            throw new Error("the display broke");
+          },
+        },
+      ],
+    });
+
+    await expect(run).rejects.toThrow("the display broke");
   });
 });

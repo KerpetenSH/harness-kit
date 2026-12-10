@@ -86,8 +86,8 @@ export interface HarnessOptions {
    * the run returns with the reason `cancelled`, without a final answer.
    */
   readonly signal?: AbortSignal;
-  /** Tells the caller what the run does while it does it. */
-  readonly events?: HarnessEvents;
+  /** Tells the caller what the run does while it does it; a list tells every listener, in its order. */
+  readonly events?: HarnessEvents | readonly HarnessEvents[];
   /**
    * Stand around every tool call of the run, in order: `before` refuses a call or changes its input, `after` changes
    * what the model is sent. Their time counts against the deadlines unless they wait inside `offTheClock`.
@@ -95,8 +95,14 @@ export interface HarnessOptions {
   readonly interceptors?: readonly ToolInterceptor[];
 }
 
-/** What a harness run tells its caller while it runs. A listener that throws ends the run with its error. */
+/**
+ * What a harness run tells its caller while it runs. A listener that throws ends the run with its error; one marked
+ * `isolate` is named in a warning of the run's log instead and gets no further event of that run.
+ */
 export interface HarnessEvents {
+  /** The name of the listener in that warning; left out, its place in the list. */
+  readonly name?: string;
+  readonly isolate?: boolean;
   /** A piece of the text the model is writing, as it arrives; a model client that does not stream never sends one. */
   onText?(delta: string): void;
   /** A tool call the model made, right before the tool runs or the call is refused. */
@@ -120,7 +126,7 @@ export interface TurnOptions {
   readonly limits: BudgetLimits;
   readonly run?: Run;
   readonly signal?: AbortSignal;
-  readonly events?: HarnessEvents;
+  readonly events?: HarnessEvents | readonly HarnessEvents[];
 }
 
 /** A conversation as JSON, to save and to open a later conversation with. */

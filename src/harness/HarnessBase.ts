@@ -26,6 +26,7 @@ import type { BoundTool, InterceptedCall, ToolOutcome, ToolSpec } from "../tool/
 import { AssignmentLog } from "./AssignmentLog.ts";
 import { ContextGauge } from "./ContextGauge.ts";
 import { Conversation } from "./Conversation.ts";
+import { EventListeners } from "./EventListeners.ts";
 import { harnessSpec } from "./Harness.decorator.ts";
 import { Notebook } from "./Notebook.ts";
 import { SessionCompactor } from "./SessionCompactor.ts";
@@ -546,7 +547,7 @@ export abstract class HarnessBase<
     turn: OpenTurn | undefined,
     clock: DeadlineClock,
   ): Promise<DrivenRun> {
-    const { limits, now, signal, events } = options;
+    const { limits, now, signal } = options;
     const chain = new InterceptorChain(options.interceptors ?? []);
     const run = options.run ?? RunScope.find();
 
@@ -640,8 +641,8 @@ export abstract class HarnessBase<
       }
     };
 
-    const onText = events?.onText?.bind(events);
-    const listen = onText === undefined ? undefined : (delta: string): void => tell(() => onText(delta));
+    const events = new EventListeners(options.events, this.spec.name, log);
+    const listen = events.streams ? (delta: string): void => tell(() => events.text(delta)) : undefined;
     const deadline = until(limits.stepDeadline);
 
     if (reason === undefined && turn !== undefined && live !== undefined) {
@@ -774,11 +775,11 @@ export abstract class HarnessBase<
 
           if (halted !== undefined) throw halted.error;
 
-          tell(() => events?.onToolStart?.(call));
+          tell(() => events.toolStart(call));
 
           const result = await answer(call);
 
-          tell(() => events?.onToolEnd?.(call, result));
+          tell(() => events.toolEnd(call, result));
 
           return result;
         },
@@ -837,7 +838,7 @@ export abstract class HarnessBase<
 
           stepStart = end;
 
-          tell(() => events?.onStep?.(call));
+          tell(() => events.step(call));
 
           if (!gauge.measure(call)) {
             if (window !== undefined && !uncounted) {

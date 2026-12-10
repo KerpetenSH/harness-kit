@@ -114,6 +114,12 @@ const run = await harness.runText(request, {
 
 Interceptors run in the order of the list. `before` answers `{ allow: true }`, `{ deny: text }` or `{ rewrite: input }`. The first deny ends the call: the tool does not run and the model reads the text as the tool's error. A rewritten input goes to the next interceptor and then to the tool, which checks it against its schema like any input. `after` gives what the model is sent. A denied or rewritten call counts as a tool call and is logged with the interceptor's name. The time an interceptor takes counts against the run's deadlines unless it waits inside `offTheClock`. An interceptor that throws ends the run with its error. `run`, `runText`, `runWithNotes` and `open` take them; the tools of a notebook are not intercepted.
 
+A run tells several listeners when `events` is a list. A listener that throws ends the run with its error; one marked `isolate`, as a plugin's is, gets a warning in the run's log instead and no further event of that run:
+
+```ts
+events: [display, { name: "audit", isolate: true, onToolEnd: (call, result) => audit.write(call, result) }],
+```
+
 Skills that ship as `SKILL.md` folders are read with the kit's directory source:
 
 ```ts
