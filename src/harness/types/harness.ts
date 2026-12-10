@@ -12,7 +12,7 @@ import type {
   SessionRecord,
 } from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
-import type { ToolClass } from "../../tool/types/tool.ts";
+import type { ToolClass, ToolInterceptor } from "../../tool/types/tool.ts";
 import type { ContextGauge } from "../ContextGauge.ts";
 import type { SessionCompactor } from "../SessionCompactor.ts";
 
@@ -84,6 +84,11 @@ export interface HarnessOptions {
   readonly signal?: AbortSignal;
   /** Tells the caller what the run does while it does it. */
   readonly events?: HarnessEvents;
+  /**
+   * Stand around every tool call of the run, in order: `before` refuses a call or changes its input, `after` changes
+   * what the model is sent. Their time counts against the deadlines unless they wait inside `offTheClock`.
+   */
+  readonly interceptors?: readonly ToolInterceptor[];
 }
 
 /** What a harness run tells its caller while it runs. A listener that throws ends the run with its error. */

@@ -86,6 +86,23 @@ const GreetTool = defineTool({
 
 `defineTool` gives a tool class and `defineCapability` a capability class, the same as the decorators do: the tool goes into `@Harness({ tools })`, and its `uses` and `optionalUses` follow the rules of `@Use`. `inputJsonSchema` takes a JSON Schema in place of `input`; it is converted once, and one that cannot be read throws where the tool is defined.
 
+An interceptor stands around every tool call of a run, whoever wrote the tool:
+
+```ts
+const run = await harness.runText(request, {
+  ...options,
+  interceptors: [
+    {
+      name: "safety",
+      before: (call) => (isDestructive(call.input) ? { deny: "destructive command blocked" } : { allow: true }),
+      after: (_call, result) => ({ ...result, output: redact(result.output) }),
+    },
+  ],
+});
+```
+
+Interceptors run in the order of the list. `before` answers `{ allow: true }`, `{ deny: text }` or `{ rewrite: input }`. The first deny ends the call: the tool does not run and the model reads the text as the tool's error. A rewritten input goes to the next interceptor and then to the tool, which checks it against its schema like any input. `after` gives what the model is sent. A denied or rewritten call counts as a tool call and is logged with the interceptor's name. The time an interceptor takes counts against the run's deadlines unless it waits inside `offTheClock`. An interceptor that throws ends the run with its error. `run`, `runText`, `runWithNotes` and `open` take them; the tools of a notebook are not intercepted.
+
 The doc comments in the source are the reference.
 
 ## An example

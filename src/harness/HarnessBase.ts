@@ -19,9 +19,10 @@ import type {
 import type { Run } from "../run/Run.ts";
 import { RunScope } from "../run/RunScope.ts";
 import type { RunFailure } from "../run/types/run.ts";
+import { InterceptorChain } from "../tool/InterceptorChain.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
 import { Toolbox } from "../tool/Toolbox.ts";
-import type { BoundTool, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
+import type { BoundTool, InterceptedCall, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
 import { AssignmentLog } from "./AssignmentLog.ts";
 import { ContextGauge } from "./ContextGauge.ts";
 import { Conversation } from "./Conversation.ts";
@@ -546,6 +547,7 @@ export abstract class HarnessBase<
     clock: DeadlineClock,
   ): Promise<DrivenRun> {
     const { limits, now, signal, events } = options;
+    const chain = new InterceptorChain(options.interceptors ?? []);
     const run = options.run ?? RunScope.find();
 
     if (run === undefined) {
@@ -704,11 +706,14 @@ export abstract class HarnessBase<
           return seen({ id: call.id, name: call.name, output: this.skippedToolCall[refused], isError: true });
         }
 
-        let result: ToolOutcome | undefined;
+        const context = { signal: deadline };
+        let passed: InterceptedCall | undefined;
 
         try {
-          result = await HarnessBase.inTime(
-            onTheClock(clock, () => toolbox.execute(call.name, call.input, deadline)),
+          passed = await HarnessBase.inTime(
+            onTheClock(clock, () =>
+              chain.pass(call, context, (given) => toolbox.execute(given.name, given.input, deadline)),
+            ),
             deadline,
           );
         } catch (failure) {
@@ -717,7 +722,7 @@ export abstract class HarnessBase<
           throw failure;
         }
 
-        if (result === undefined) {
+        if (passed === undefined) {
           const stopped = cancelled();
 
           reason ??= cutBy();
@@ -737,19 +742,30 @@ export abstract class HarnessBase<
           });
         }
 
+        const { result, deniedBy, rewrittenBy } = passed;
+
+        if (deniedBy !== undefined) {
+          log.warn("tool call denied", {
+            harness: this.spec.name,
+            tool: call.name,
+            input: briefInput(passed.input, HarnessBase.LOGGED_INPUT_CHARS),
+            interceptor: deniedBy,
+            calls: budget.toolCalls,
+          });
+
+          return seen(result);
+        }
+
         log.info("tool call", {
           harness: this.spec.name,
           tool: call.name,
-          input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
-          ok: result.ok,
+          input: briefInput(passed.input, HarnessBase.LOGGED_INPUT_CHARS),
+          ok: !result.isError,
           calls: budget.toolCalls,
+          ...(rewrittenBy.length === 0 ? {} : { rewritten_by: rewrittenBy.join(", ") }),
         });
 
-        return seen(
-          result.ok
-            ? { id: call.id, name: call.name, output: result.output, isError: false }
-            : { id: call.id, name: call.name, output: result.error, isError: true },
-        );
+        return seen(result);
       };
 
       const hooks: ToolPhaseHooks = {

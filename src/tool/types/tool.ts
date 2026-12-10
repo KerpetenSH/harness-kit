@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { CapabilityUse } from "../../capability/types/capability.ts";
+import type { LlmToolCall, LlmToolResult } from "../../llm/types/llm.ts";
 import type { RunClass } from "../../run/types/run.ts";
 
 export interface ToolDeclaration<S extends z.ZodType = z.ZodType> {
@@ -78,4 +79,25 @@ export type ToolJsonSchema = Parameters<typeof z.fromJSONSchema>[0];
 export interface JsonToolDefinition<U extends ToolUses = NoUses, O extends ToolUses = NoUses>
   extends ToolDefinitionParts<unknown, U, O> {
   readonly inputJsonSchema: ToolJsonSchema;
+}
+
+/** What `before` says about a tool call: let it run, refuse it with a text the model reads, or run it with another input. */
+export type InterceptVerdict = { readonly allow: true } | { readonly deny: string } | { readonly rewrite: unknown };
+
+/**
+ * Stands around every tool call of a harness run. `before` gets the call before the tool runs; `after` gets what the
+ * model would be sent and gives what it is sent. Either may be async; one that throws ends the run with its error.
+ */
+export interface ToolInterceptor {
+  readonly name: string;
+  before?(call: LlmToolCall, context: ToolContext): InterceptVerdict | Promise<InterceptVerdict>;
+  after?(call: LlmToolCall, result: LlmToolResult, context: ToolContext): LlmToolResult | Promise<LlmToolResult>;
+}
+
+/** A tool call after its interceptors: what the model is sent, who refused it and who changed its input. */
+export interface InterceptedCall {
+  readonly result: LlmToolResult;
+  readonly input: unknown;
+  readonly deniedBy: string | undefined;
+  readonly rewrittenBy: readonly string[];
 }
