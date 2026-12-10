@@ -118,7 +118,7 @@ describe("permission groups", () => {
       logger: quietLogger(),
     });
 
-    expect(app.start()).rejects.toThrow(
+    await expect(app.start()).rejects.toThrow(
       "permission group read lists the permission plugin:gone, which no harness lists",
     );
   });
