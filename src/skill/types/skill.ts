@@ -111,3 +111,9 @@ export interface SkillUse {
 export type SkillFrontmatter =
   | { readonly ok: true; readonly name: string; readonly description: string }
   | { readonly ok: false; readonly reason: string };
+
+/** What a `DirectorySkillSource` is built with: the short name of the source and the folder its skill folders are in. */
+export interface DirectorySkillSourceOptions {
+  readonly origin: string;
+  readonly path: string;
+}

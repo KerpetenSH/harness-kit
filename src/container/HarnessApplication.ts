@@ -1,8 +1,9 @@
 import { type Class, type Container, IocApplication, StartHookError } from "@asenajs/ioc";
 import type { Io } from "../cli/types/cli.ts";
 import { PermissionGroupSet } from "../permission/PermissionGroupSet.ts";
+import { WiringError } from "../wiring/WiringError.ts";
 import { CapabilityRegistry } from "./CapabilityRegistry.ts";
-import { discoverComponents, normalizeOverrides } from "./container-utils.ts";
+import { discoverComponents, normalizeOverrides, readToolLists, toolNameClashes } from "./container-utils.ts";
 import { HarnessRegistry } from "./HarnessRegistry.ts";
 import { KitNames } from "./KitNames.ts";
 import { RunGuard } from "./RunGuard.ts";
@@ -43,6 +44,12 @@ export class HarnessApplication {
         `the component list holds ${parts.map((part) => part.name).join(", ")}, which the kit registers itself; leave it out`,
       );
     }
+
+    readToolLists(merged);
+
+    const clashes = toolNameClashes(merged);
+
+    if (clashes.length > 0) throw new WiringError(clashes);
 
     const taken = Object.values(KitNames).filter((name) => Object.hasOwn(instances, name));
 

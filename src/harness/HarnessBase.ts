@@ -1,5 +1,7 @@
 import type { z } from "zod";
 import { Budget } from "../budget/Budget.ts";
+import { onTheClock } from "../budget/budget-utils.ts";
+import { DeadlineClock } from "../budget/DeadlineClock.ts";
 import type { PartialReason } from "../budget/types/budget.ts";
 import { UsageTally } from "../budget/UsageTally.ts";
 import { briefInput, sentChars } from "../harness-kit-utils.ts";
@@ -9,6 +11,7 @@ import type {
   LlmSession,
   LlmToolCall,
   LlmToolResult,
+  ResumableSession,
   SessionMessage,
   ToolPhaseHooks,
   ToolPhaseOutcome,
@@ -16,22 +19,30 @@ import type {
 import type { Run } from "../run/Run.ts";
 import { RunScope } from "../run/RunScope.ts";
 import type { RunFailure } from "../run/types/run.ts";
+import { InterceptorChain } from "../tool/InterceptorChain.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
 import { Toolbox } from "../tool/Toolbox.ts";
-import type { BoundTool, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
+import type { BoundTool, InterceptedCall, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
 import { AssignmentLog } from "./AssignmentLog.ts";
 import { ContextGauge } from "./ContextGauge.ts";
+import { Conversation } from "./Conversation.ts";
+import { EventListeners } from "./EventListeners.ts";
 import { harnessSpec } from "./Harness.decorator.ts";
 import { Notebook } from "./Notebook.ts";
 import { SessionCompactor } from "./SessionCompactor.ts";
 import type {
   Assignment,
   AssignmentRun,
+  ConversationOptions,
+  DrivenRun,
   FinalAnswer,
   HarnessLogger,
   HarnessOptions,
   HarnessRun,
   HarnessSpec,
+  HeldSession,
+  MadeCheckpoint,
+  OpenTurn,
 } from "./types/harness.ts";
 
 /**
@@ -126,10 +137,14 @@ export abstract class HarnessBase<
 
   private static readonly REFUSED_AGAIN = "the provider refused the session as too long again right after a compaction";
 
+  private static readonly CLOSING_REQUEST =
+    "You cannot call a tool any more in this turn. Write your reply now: what you did, what you found and what is left.";
+
   private static readonly SKIPPED_TOOL_CALL: Readonly<Record<PartialReason, string>> = {
     tool_call_budget: "not run: the tool call budget is used up; give your final answer now",
     time_budget: "not run: the time budget is used up; give your final answer now",
     model_error: "not run: the run is ending; give your final answer now",
+    cancelled: "not run: the run was cancelled",
   };
 
   public readonly spec: HarnessSpec;
@@ -151,6 +166,10 @@ export abstract class HarnessBase<
 
   private static unfinished(tool: string): string {
     return `${tool} did not finish before the time limit; give your final answer now`;
+  }
+
+  private static interrupted(tool: string): string {
+    return `the run was cancelled while ${tool} was running; it may have done part of its work`;
   }
 
   /**
@@ -178,7 +197,7 @@ export abstract class HarnessBase<
   private async finalAnswer(
     session: LlmSession,
     reason: PartialReason | undefined,
-    budget: Budget,
+    signal: AbortSignal,
     log: HarnessLogger,
   ): Promise<FinalAnswer<Output>> {
     const output = this.finalOutput();
@@ -190,7 +209,7 @@ export abstract class HarnessBase<
 
     if (closing !== undefined) log.info("closing step is no answer", { harness: this.spec.name, error: closing.error });
 
-    const outcome = await session.finalize(this.finalRequest(), output, AbortSignal.timeout(budget.finalizeMs()));
+    const outcome = await session.finalize(this.finalRequest(), output, signal);
 
     return { source: "final_call", outcome };
   }
@@ -231,18 +250,96 @@ export abstract class HarnessBase<
    * The session with the methods a compaction and an assignment need. A run that needs them refuses a session without
    * them; any other run goes on without, and then cannot recover from a request that is too long.
    */
-  private resumable(session: LlmSession, llm: LlmAdapter, needed: boolean): Required<LlmSession> | undefined {
+  private resumable(
+    session: LlmSession,
+    llm: LlmAdapter,
+    needed: boolean,
+    needs = "a run with assignments or a context window needs",
+  ): ResumableSession | undefined {
     const { send, summarize, restart, recent } = session;
 
     if (send !== undefined && summarize !== undefined && restart !== undefined && recent !== undefined) {
-      return session as Required<LlmSession>;
+      return session as ResumableSession;
     }
 
     if (!needed) return undefined;
 
     throw new Error(
-      `the session of the model client ${llm.provider}/${llm.model} has no ${HarnessBase.SESSION_METHODS.join(", ")}; a run with assignments or a context window needs them, and a session that wraps another must forward them`,
+      `the session of the model client ${llm.provider}/${llm.model} has no ${HarnessBase.SESSION_METHODS.join(", ")}; ${needs} them, and a session that wraps another must forward them`,
     );
+  }
+
+  private started<Note>(
+    request: Request,
+    options: Options,
+    notes: Notebook<Note> | undefined,
+    text: boolean,
+    turn: OpenTurn | undefined,
+    toolbox: Toolbox,
+    window: number | undefined,
+  ): HeldSession {
+    const { llm } = options;
+    const instructions = this.instructions(request, options);
+    const context = this.context(request, options);
+    const tools = notes === undefined ? toolbox.specs : this.withNotes(toolbox.specs, notes);
+    const record = turn?.record;
+
+    const session = llm.start({
+      instructions,
+      context,
+      tools,
+      ...(notes === undefined && !text ? { output: this.finalOutput() } : {}),
+      ...(record === undefined ? {} : { record }),
+    });
+
+    if (typeof session.closingAnswer !== "function") {
+      throw new Error(
+        `the session of the model client ${llm.provider}/${llm.model} has no closingAnswer; a session that wraps another must forward it`,
+      );
+    }
+
+    if (record !== undefined && session.record === undefined) {
+      throw new Error(
+        `the session of the model client ${llm.provider}/${llm.model} has no record, so it cannot go on from a transcript`,
+      );
+    }
+
+    const assigned = (options.assignments ?? []).length > 0;
+
+    return {
+      session,
+      live:
+        turn === undefined
+          ? this.resumable(session, llm, assigned || window !== undefined)
+          : this.resumable(session, llm, true, "a conversation needs"),
+      gauge: new ContextGauge(window),
+      compactor: new SessionCompactor<never>(options.compaction, notes as Notebook<never> | undefined, window),
+      compactDue: false,
+      offered: toolbox.specs.map((spec) => spec.name),
+    };
+  }
+
+  private closingRequest(): string {
+    return this.finalizeRequest ?? this.spec.finalizeRequest ?? HarnessBase.CLOSING_REQUEST;
+  }
+
+  private logCompaction(
+    log: HarnessLogger,
+    compactions: number,
+    cause: "refused" | "size",
+    held: number | undefined,
+    made: MadeCheckpoint,
+  ): void {
+    log.info("session compacted", {
+      harness: this.spec.name,
+      compactions,
+      cause,
+      held_tokens: held,
+      shrink: made.shrink,
+      summary_calls: made.usage.length,
+      input_tokens: made.usage.at(-1)?.inputTokens,
+      output_tokens: made.usage.at(-1)?.outputTokens,
+    });
   }
 
   private contextWindow(options: Options): number | undefined {
@@ -333,11 +430,39 @@ export abstract class HarnessBase<
     this.tools = tools;
   }
 
-  /** The harness's tools inside one run. */
+  /** The harness's tools inside one run; with `toolsByGrant`, without those the run's grant hides. */
   public toolbox(run: Run): Toolbox {
+    return new Toolbox(
+      this.bound().filter((tool) => !this.hides(tool, run)),
+      run,
+    );
+  }
+
+  private bound(): readonly BoundTool[] {
     this.tools ??= this.spec.tools.map((tool) => ({ spec: toolSpec(tool), handler: new tool() }));
 
-    return new Toolbox(this.tools, run);
+    return this.tools;
+  }
+
+  private hides(tool: BoundTool, run: Run): boolean {
+    if (this.spec.toolsByGrant !== true) return false;
+
+    return tool.spec.uses.some((use) => use.required && !run.gives(use.capability));
+  }
+
+  private retool(held: HeldSession, toolbox: Toolbox, llm: LlmAdapter): void {
+    const offered = toolbox.specs.map((spec) => spec.name);
+
+    if (offered.join() === held.offered.join()) return;
+
+    if (held.session.retool === undefined) {
+      throw new Error(
+        `the session of the model client ${llm.provider}/${llm.model} has no retool, so the tools of a conversation cannot follow the permission group of its turns`,
+      );
+    }
+
+    held.session.retool(toolbox.specs);
+    held.offered = offered;
   }
 
   /**
@@ -348,7 +473,44 @@ export abstract class HarnessBase<
     this.finalOutput();
     this.finalRequest();
 
-    return this.drive<never>(request, options, undefined);
+    const driven = await this.drive<never>(request, options, undefined, false, undefined);
+
+    return driven.run as HarnessRun<Output>;
+  }
+
+  /**
+   * Runs the harness for a reply in plain text: `value` is the text the model ended the tool phase with, without a
+   * final call. When a budget cut the tool phase first, the model is asked once for its reply without a tool call.
+   */
+  public async runText(request: Request, options: Options): Promise<HarnessRun<string>> {
+    const driven = await this.drive<never>(request, options, undefined, true, undefined);
+
+    return driven.run as HarnessRun<string>;
+  }
+
+  /**
+   * Opens a conversation: `send` answers one message after the other in one session, each as `runText` answers a
+   * request. A `transcript` in the options goes on from an earlier conversation with this harness.
+   */
+  public open(request: Request, options: ConversationOptions<Options>): Conversation {
+    const { transcript } = options;
+
+    if (transcript !== undefined && transcript.harness !== this.spec.name) {
+      throw new Error(
+        `the transcript is of a conversation with the harness ${transcript.harness}, not with ${this.spec.name}`,
+      );
+    }
+
+    return new Conversation(
+      this.spec.name,
+      async (turn, turnOptions) => {
+        const merged = { ...options, ...turnOptions, interceptors: options.interceptors } as unknown as Options;
+        const driven = await this.drive<never>(request, merged, undefined, true, turn);
+
+        return { run: driven.run as HarnessRun<string>, held: driven.held };
+      },
+      transcript,
+    );
   }
 
   /**
@@ -360,17 +522,37 @@ export abstract class HarnessBase<
     options: Options,
     notebook: Notebook<Note>,
   ): Promise<HarnessRun<Note[]>> {
-    const run = await this.drive(request, options, notebook);
+    const driven = await this.drive(request, options, notebook, false, undefined);
 
-    return { ...run, value: notebook.values() };
+    return { ...driven.run, value: notebook.values() };
   }
 
   private async drive<Note>(
     request: Request,
     options: Options,
     notes: Notebook<Note> | undefined,
-  ): Promise<HarnessRun<Output>> {
-    const { llm, limits, now } = options;
+    text: boolean,
+    turn: OpenTurn | undefined,
+  ): Promise<DrivenRun> {
+    const clock = new DeadlineClock(options.now);
+
+    try {
+      return await this.driven(request, options, notes, text, turn, clock);
+    } finally {
+      clock.close();
+    }
+  }
+
+  private async driven<Note>(
+    request: Request,
+    options: Options,
+    notes: Notebook<Note> | undefined,
+    text: boolean,
+    turn: OpenTurn | undefined,
+    clock: DeadlineClock,
+  ): Promise<DrivenRun> {
+    const { limits, now, signal } = options;
+    const chain = new InterceptorChain(options.interceptors === undefined ? [] : options.interceptors);
     const run = options.run ?? RunScope.find();
 
     if (run === undefined) {
@@ -380,39 +562,46 @@ export abstract class HarnessBase<
     run.expectWorkflow(this.spec.name);
     run.throwFailure();
 
-    const assignments = options.assignments ?? [];
+    const assignments: readonly Assignment[] =
+      turn === undefined ? (options.assignments ?? []) : [{ text: turn.message }];
+
     const log = new AssignmentLog(options.log, assignments[0]?.log);
     const window = this.contextWindow(options);
 
-    if (notes === undefined && assignments.length > 0) {
+    if (notes === undefined && turn === undefined && assignments.length > 0) {
       throw new Error(
         `the harness ${this.spec.name} got assignments in a run without a notebook; give them to runWithNotes`,
       );
     }
 
     const toolbox = this.toolbox(run);
-    const instructions = this.instructions(request, options);
-    const context = this.context(request, options);
-    const budget = new Budget(limits, now);
-    const usage = new UsageTally();
+    const hidden = this.bound().filter((tool) => this.hides(tool, run));
 
-    const session = llm.start(
-      notes === undefined
-        ? { instructions, context, tools: toolbox.specs, output: this.finalOutput() }
-        : { instructions, context, tools: this.withNotes(toolbox.specs, notes) },
-    );
-
-    if (typeof session.closingAnswer !== "function") {
-      throw new Error(
-        `the session of the model client ${llm.provider}/${llm.model} has no closingAnswer; a session that wraps another must forward it`,
-      );
+    if (hidden.length > 0) {
+      log.info("tools hidden", {
+        harness: this.spec.name,
+        group: run.grant.group,
+        tools: hidden.map((tool) => tool.spec.name).join(", "),
+      });
     }
 
-    const live = this.resumable(session, llm, assignments.length > 0 || window !== undefined);
-    const gauge = new ContextGauge(window);
-    const compactor = new SessionCompactor(options.compaction, notes, window);
+    const budget = new Budget(limits, clock.now);
+    const usage = new UsageTally();
+    const held = turn?.held ?? this.started(request, options, notes, text, turn, toolbox, window);
 
-    let reason: PartialReason | undefined = budget.beforeStep();
+    this.retool(held, toolbox, options.llm);
+
+    const { session, live, gauge, compactor } = held;
+    const cancelled = (): boolean => signal?.aborted === true;
+    const cutBy = (): PartialReason => (cancelled() ? "cancelled" : "time_budget");
+
+    const until = (at: number): AbortSignal => {
+      const reached = clock.deadline(at);
+
+      return signal === undefined ? reached : AbortSignal.any([reached, signal]);
+    };
+
+    let reason: PartialReason | undefined = cancelled() ? "cancelled" : budget.beforeStep();
     let cut: PartialReason | undefined;
     let partial: PartialReason | undefined;
     let error: string | undefined;
@@ -430,6 +619,8 @@ export abstract class HarnessBase<
     let uncounted = false;
     let stepStart = now();
     let failedStepUsage: CallUsage | undefined;
+    let said: string | undefined;
+    let saidCutOff = false;
     const ended: Omit<AssignmentRun, "keys">[] = [];
     let opened = { toolCalls: 0, steps: 0 };
     const writtenIn = new Map<string, number>();
@@ -444,8 +635,44 @@ export abstract class HarnessBase<
       return refused;
     };
 
+    const tell = (event: () => void): void => {
+      try {
+        event();
+      } catch (failure) {
+        thrown ??= { error: failure };
+
+        throw failure;
+      }
+    };
+
+    const events = new EventListeners(options.events, this.spec.name, log);
+    const listen = events.streams ? (delta: string): void => tell(() => events.text(delta)) : undefined;
+    const deadline = until(limits.stepDeadline);
+
+    if (reason === undefined && turn !== undefined && live !== undefined) {
+      if (held.compactDue || gauge.full(turn.message.length)) {
+        const before = gauge.held;
+        const made = await compactor.checkpoint(live, deadline, false);
+
+        usage.add(made.usage);
+
+        if (made.ok) {
+          live.restart(this.anew(undefined, [made.checkpoint]));
+          gauge.clear();
+          compactions++;
+          compacted = true;
+          this.logCompaction(log, compactions, "size", before, made);
+        } else {
+          reason = made.kind === "aborted" ? cutBy() : "model_error";
+          error = `the session could not be compacted: ${made.error}`;
+          log.warn("compaction failed", { harness: this.spec.name, kind: made.kind, error: made.error });
+        }
+      }
+
+      held.compactDue = false;
+    }
+
     if (reason === undefined) {
-      const deadline = AbortSignal.timeout(budget.stepMs());
       const first = assignments[0];
 
       if (first !== undefined) {
@@ -458,74 +685,110 @@ export abstract class HarnessBase<
         return result;
       };
 
+      const answer = async (call: LlmToolCall): Promise<LlmToolResult> => {
+        if (notes?.offers(call.name) === true) {
+          const taken = this.takenKey(call, assignments, open);
+          const written: ToolOutcome = taken === undefined ? notes.call(call.name, call.input) : taken;
+
+          log.info("notebook call", { harness: this.spec.name, tool: call.name, ok: written.ok });
+
+          if (written.ok) {
+            const key = this.writtenKey(call, notes);
+
+            if (key !== undefined) writtenIn.set(key, open);
+          }
+
+          return seen(
+            written.ok
+              ? { id: call.id, name: call.name, output: written.output, isError: false }
+              : { id: call.id, name: call.name, output: written.error, isError: true },
+          );
+        }
+
+        const refused: PartialReason | undefined = reason ?? cut ?? take();
+
+        if (refused !== undefined) {
+          return seen({ id: call.id, name: call.name, output: this.skippedToolCall[refused], isError: true });
+        }
+
+        const context = { signal: deadline };
+        let passed: InterceptedCall | undefined;
+
+        try {
+          passed = await HarnessBase.inTime(
+            onTheClock(clock, () =>
+              chain.pass(call, context, (given) => toolbox.execute(given.name, given.input, deadline)),
+            ),
+            deadline,
+          );
+        } catch (failure) {
+          thrown ??= { error: failure };
+
+          throw failure;
+        }
+
+        if (passed === undefined) {
+          const stopped = cancelled();
+
+          reason ??= cutBy();
+
+          log.warn(stopped ? "tool call cancelled" : "tool call timed out", {
+            harness: this.spec.name,
+            tool: call.name,
+            input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
+            calls: budget.toolCalls,
+          });
+
+          return seen({
+            id: call.id,
+            name: call.name,
+            output: stopped ? HarnessBase.interrupted(call.name) : HarnessBase.unfinished(call.name),
+            isError: true,
+          });
+        }
+
+        const { result, deniedBy, rewrittenBy } = passed;
+
+        if (deniedBy !== undefined) {
+          log.warn("tool call denied", {
+            harness: this.spec.name,
+            tool: call.name,
+            input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
+            interceptor: deniedBy,
+            calls: budget.toolCalls,
+            ...(rewrittenBy.length === 0 ? {} : { rewritten_by: rewrittenBy.join(", ") }),
+          });
+
+          return seen(result);
+        }
+
+        log.info("tool call", {
+          harness: this.spec.name,
+          tool: call.name,
+          input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
+          ok: !result.isError,
+          calls: budget.toolCalls,
+          ...(rewrittenBy.length === 0 ? {} : { rewritten_by: rewrittenBy.join(", ") }),
+        });
+
+        return seen(result);
+      };
+
       const hooks: ToolPhaseHooks = {
         runTool: async (call) => {
           const halted = halt();
 
           if (halted !== undefined) throw halted.error;
 
-          if (notes?.offers(call.name) === true) {
-            const taken = this.takenKey(call, assignments, open);
-            const written: ToolOutcome = taken === undefined ? notes.call(call.name, call.input) : taken;
+          tell(() => events.toolStart(call));
 
-            log.info("notebook call", { harness: this.spec.name, tool: call.name, ok: written.ok });
+          const result = await answer(call);
 
-            if (written.ok) {
-              const key = this.writtenKey(call, notes);
+          tell(() => events.toolEnd(call, result));
 
-              if (key !== undefined) writtenIn.set(key, open);
-            }
-
-            return seen(
-              written.ok
-                ? { id: call.id, name: call.name, output: written.output, isError: false }
-                : { id: call.id, name: call.name, output: written.error, isError: true },
-            );
-          }
-
-          const refused: PartialReason | undefined = reason ?? cut ?? take();
-
-          if (refused !== undefined) {
-            return seen({ id: call.id, name: call.name, output: this.skippedToolCall[refused], isError: true });
-          }
-
-          let result: ToolOutcome | undefined;
-
-          try {
-            result = await HarnessBase.inTime(toolbox.execute(call.name, call.input), deadline);
-          } catch (failure) {
-            thrown ??= { error: failure };
-
-            throw failure;
-          }
-
-          if (result === undefined) {
-            reason ??= "time_budget";
-
-            log.warn("tool call timed out", {
-              harness: this.spec.name,
-              tool: call.name,
-              input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
-              calls: budget.toolCalls,
-            });
-
-            return seen({ id: call.id, name: call.name, output: HarnessBase.unfinished(call.name), isError: true });
-          }
-
-          log.info("tool call", {
-            harness: this.spec.name,
-            tool: call.name,
-            input: briefInput(call.input, HarnessBase.LOGGED_INPUT_CHARS),
-            ok: result.ok,
-            calls: budget.toolCalls,
-          });
-
-          return seen(
-            result.ok
-              ? { id: call.id, name: call.name, output: result.output, isError: false }
-              : { id: call.id, name: call.name, output: result.error, isError: true },
-          );
+          return result;
         },
+        ...(listen === undefined ? {} : { onText: listen }),
         onRefusedCall: (call, refusal) => {
           if (notes?.offers(call.name) !== true && reason === undefined && cut === undefined) take();
 
@@ -541,7 +804,7 @@ export abstract class HarnessBase<
 
           if (notes?.full === true) return true;
 
-          reason ??= budget.beforeStep();
+          reason ??= cancelled() ? "cancelled" : budget.beforeStep();
 
           if (reason !== undefined) return true;
 
@@ -579,6 +842,8 @@ export abstract class HarnessBase<
           });
 
           stepStart = end;
+
+          tell(() => events.step(call));
 
           if (!gauge.measure(call)) {
             if (window !== undefined && !uncounted) {
@@ -624,6 +889,8 @@ export abstract class HarnessBase<
         if (halted !== undefined) throw halted.error;
 
         steps += tools.steps;
+        said = tools.ok ? tools.text : undefined;
+        saidCutOff = tools.ok && tools.cutOff === true;
 
         if (tools.ok || tools.steps > 1) recovering = false;
 
@@ -632,7 +899,7 @@ export abstract class HarnessBase<
         if (!tools.ok && !refused) {
           if (failedStepUsage !== undefined) usage.add([failedStepUsage]);
 
-          reason = tools.kind === "aborted" ? "time_budget" : "model_error";
+          reason = tools.kind === "aborted" ? cutBy() : "model_error";
           error = tools.kind === "context_overflow" && recovering ? HarnessBase.REFUSED_AGAIN : tools.error;
           log.warn("model step failed", { kind: tools.kind, error: tools.error, steps });
 
@@ -701,7 +968,7 @@ export abstract class HarnessBase<
           usage.add(made.usage);
 
           if (!made.ok) {
-            reason = made.kind === "aborted" ? "time_budget" : "model_error";
+            reason = made.kind === "aborted" ? cutBy() : "model_error";
             error = `the session could not be compacted: ${made.error}`;
             log.warn("compaction failed", { harness: this.spec.name, kind: made.kind, error: made.error });
 
@@ -767,20 +1034,89 @@ export abstract class HarnessBase<
     if (reason !== undefined) log.warn("agent stopped early", { reason, steps, tool_calls: budget.toolCalls });
 
     log.open = undefined;
+    held.compactDue = compactDue;
 
     if (notes !== undefined) {
       log.info("notebook read", { harness: this.spec.name, notes: notes.size, partial: reason });
 
       return {
-        value: undefined,
-        partialReason: reason,
-        error,
-        toolCalls: budget.toolCalls,
-        steps,
-        usage: usage.calls,
-        totals: usage.totals,
-        assignments: outcomes,
-        compactions,
+        held,
+        run: {
+          value: undefined,
+          partialReason: reason,
+          error,
+          toolCalls: budget.toolCalls,
+          steps,
+          usage: usage.calls,
+          totals: usage.totals,
+          assignments: outcomes,
+          compactions,
+        },
+      };
+    }
+
+    if (text) {
+      let value = said;
+      let source = "closing_step";
+
+      if (said !== undefined && saidCutOff) {
+        reason ??= "model_error";
+        error ??= HarnessBase.CUT_OFF_REPLY;
+      }
+
+      const limited = reason === "tool_call_budget" || reason === "time_budget";
+
+      if (value === undefined && limited && session.reply !== undefined && budget.finalizeMs() > 0) {
+        const closing = await session.reply(this.closingRequest(), until(limits.finalizeDeadline), listen);
+        const halted = halt();
+
+        if (halted !== undefined) throw halted.error;
+
+        usage.add([closing.usage]);
+        source = "reply_call";
+
+        if (closing.ok) {
+          value = closing.text;
+        } else {
+          if (closing.kind === "aborted" && cancelled()) reason = "cancelled";
+
+          error = closing.error;
+          log.warn("closing reply failed", { harness: this.spec.name, kind: closing.kind, error: closing.error });
+        }
+      }
+
+      log.info("text answer", { harness: this.spec.name, source, ok: value !== undefined, partial: reason });
+
+      return {
+        held,
+        run: {
+          value,
+          partialReason: reason,
+          error,
+          toolCalls: budget.toolCalls,
+          steps,
+          usage: usage.calls,
+          totals: usage.totals,
+          assignments: [],
+          compactions,
+        },
+      };
+    }
+
+    if (reason === "cancelled") {
+      return {
+        held,
+        run: {
+          value: undefined,
+          partialReason: reason,
+          error,
+          toolCalls: budget.toolCalls,
+          steps,
+          usage: usage.calls,
+          totals: usage.totals,
+          assignments: outcomes,
+          compactions,
+        },
       };
     }
 
@@ -788,7 +1124,7 @@ export abstract class HarnessBase<
 
     if (live !== undefined && compactDue && budget.finalizeMs() > 0) {
       const held = gauge.held;
-      const made = await compactor.checkpoint(live, AbortSignal.timeout(budget.finalizeMs()), false);
+      const made = await compactor.checkpoint(live, until(limits.finalizeDeadline), false);
 
       usage.add(made.usage);
       finalizedCompacted = true;
@@ -814,23 +1150,23 @@ export abstract class HarnessBase<
     }
 
     const finalStart = now();
-    let answer = await this.finalAnswer(session, reason, budget, log);
+    let closed = await this.finalAnswer(session, reason, until(limits.finalizeDeadline), log);
 
     if (
-      !answer.outcome.ok &&
-      answer.outcome.kind === "context_overflow" &&
+      !closed.outcome.ok &&
+      closed.outcome.kind === "context_overflow" &&
       live !== undefined &&
       !finalizedCompacted &&
       budget.finalizeMs() > 0
     ) {
       const held = gauge.held;
-      const made = await compactor.checkpoint(live, AbortSignal.timeout(budget.finalizeMs()), true);
+      const made = await compactor.checkpoint(live, until(limits.finalizeDeadline), true);
 
       usage.add(made.usage);
 
       if (made.ok) {
-        if (answer.source === "final_call") {
-          usage.add(answer.outcome.usage.filter((call) => call.inputTokens !== undefined));
+        if (closed.source === "final_call") {
+          usage.add(closed.outcome.usage.filter((call) => call.inputTokens !== undefined));
         }
 
         live.restart(this.anew(undefined, [made.checkpoint, SessionCompactor.GO_ON]));
@@ -847,20 +1183,20 @@ export abstract class HarnessBase<
           output_tokens: made.usage.at(-1)?.outputTokens,
         });
 
-        answer = await this.finalAnswer(session, reason, budget, log);
+        closed = await this.finalAnswer(session, reason, until(limits.finalizeDeadline), log);
       } else {
         log.warn("compaction failed", { harness: this.spec.name, kind: made.kind, error: made.error });
       }
     }
 
-    const final = answer.outcome;
+    const final = closed.outcome;
     const finalTotals = new UsageTally(final.usage).totals;
 
-    if (answer.source === "final_call") usage.add(final.usage);
+    if (closed.source === "final_call") usage.add(final.usage);
 
     log.info("final answer", {
       harness: this.spec.name,
-      source: answer.source,
+      source: closed.source,
       ok: final.ok,
       ms: now() - finalStart,
       attempts: finalTotals.calls,
@@ -883,13 +1219,16 @@ export abstract class HarnessBase<
       log.warn("final answer failed", { kind: final.kind, error: final.error });
 
       return {
-        value: undefined,
-        partialReason: reason ?? (final.kind === "aborted" ? "time_budget" : "model_error"),
-        error: final.error,
-        ...counts,
+        held,
+        run: {
+          value: undefined,
+          partialReason: reason ?? (final.kind === "aborted" ? cutBy() : "model_error"),
+          error: final.error,
+          ...counts,
+        },
       };
     }
 
-    return { value: final.value, partialReason: reason, error, ...counts };
+    return { held, run: { value: final.value, partialReason: reason, error, ...counts } };
   }
 }

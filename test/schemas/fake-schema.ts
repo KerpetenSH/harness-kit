@@ -17,3 +17,5 @@ export const stampInput = z.strictObject({ waitMs: z.int().min(0) });
 export const lateInput = z.strictObject({ waitMs: z.int().min(0).optional(), fail: z.boolean().optional() });
 
 export const addInput = z.strictObject({ n: z.int() });
+
+export const askInput = z.strictObject({ waitMs: z.int().min(0) });

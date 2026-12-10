@@ -12,7 +12,8 @@
     "types": ["bun"],
     "paths": {
       "@kerpetensh/harness-kit": ["./src/index.ts"],
-      "@kerpetensh/harness-kit/ai-sdk": ["./src/ai-sdk/index.ts"]
+      "@kerpetensh/harness-kit/ai-sdk": ["./src/ai-sdk/index.ts"],
+      "@kerpetensh/harness-kit/mcp": ["./src/mcp/index.ts"]
     },
     "strict": true,
     "noUncheckedIndexedAccess": true,

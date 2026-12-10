@@ -207,6 +207,20 @@ beforeEach(() => {
 });
 
 describe("ChatGptAdapter", () => {
+  test("a tool phase with a text listener gets the text of the stream the adapter reads anyway", async () => {
+    script(sse(toolCallEvents()));
+    script(sse(textEvents("looked")));
+
+    const pieces: string[] = [];
+    const session = client(adapter()).start(INPUT);
+    const tools = await session.runTools({ ...hooks(), onText: (delta) => pieces.push(delta) }, signal());
+
+    expect(tools).toEqual({ ok: true, steps: 2, text: "looked" });
+    expect(pieces).toEqual(["looked"]);
+    expect(seen).toHaveLength(2);
+    expect(seen.every((request) => request.body.stream === true)).toBe(true);
+  });
+
   test("every request of the tool phase and of the tools-off final answer is streamed with store false", async () => {
     script(sse(toolCallEvents()));
     script(sse(textEvents("looked")));
@@ -216,7 +230,7 @@ describe("ChatGptAdapter", () => {
     const tools = await session.runTools(hooks(), signal());
     const final = await session.finalize("answer now", OUTPUT, signal());
 
-    expect(tools).toEqual({ ok: true, steps: 2 });
+    expect(tools).toEqual({ ok: true, steps: 2, text: "looked" });
     expect(final).toMatchObject({ ok: true, value: { n: 3 } });
     expect(seen).toHaveLength(3);
 
@@ -289,7 +303,7 @@ describe("ChatGptAdapter", () => {
     const tools = await session.runTools(hooks(), signal());
     const final = await session.finalize("answer now", OUTPUT, signal());
 
-    expect(tools).toEqual({ ok: true, steps: 2 });
+    expect(tools).toEqual({ ok: true, steps: 2, text: '{"n":3}' });
     expect(final).toMatchObject({ ok: true, value: { n: 3 } });
     expect(seen).toHaveLength(3);
 
@@ -333,7 +347,7 @@ describe("ChatGptAdapter", () => {
     const tools = await session.runTools(hooks(), signal());
     const final = await session.finalize("answer now", OUTPUT, signal());
 
-    expect(tools).toEqual({ ok: true, steps: 1 });
+    expect(tools).toEqual({ ok: true, steps: 1, text: "looked around" });
     expect(final).toMatchObject({ ok: true, value: { n: 3 } });
     expect(final.usage).toHaveLength(3);
     expect(seen).toHaveLength(4);
@@ -382,7 +396,7 @@ describe("ChatGptAdapter", () => {
 
     const session = client(adapter()).start(WITH_OUTPUT);
 
-    expect(await session.runTools(hooks(), signal())).toEqual({ ok: true, steps: 2 });
+    expect(await session.runTools(hooks(), signal())).toEqual({ ok: true, steps: 2, text: '{"n":3}' });
 
     expect(await session.closingAnswer(OUTPUT)).toMatchObject({
       ok: true,
@@ -743,7 +757,7 @@ describe("ChatGptAdapter", () => {
     const session = client(plan, 1).start(INPUT);
     const tools = await session.runTools(hooks(), signal());
 
-    expect(tools).toEqual({ ok: true, steps: 1 });
+    expect(tools).toEqual({ ok: true, steps: 1, text: "recovered" });
     expect(seen).toHaveLength(2);
     expect(seen[0]?.body.prompt_cache_key).toBe(seen[1]?.body.prompt_cache_key as string);
     expect(seen[0]?.headers["session-id"]).toBe(seen[1]?.headers["session-id"] as string);
@@ -758,7 +772,7 @@ describe("ChatGptAdapter", () => {
 
     const tools = await client(plan, 1).start(INPUT).runTools(hooks(), signal());
 
-    expect(tools).toEqual({ ok: true, steps: 1 });
+    expect(tools).toEqual({ ok: true, steps: 1, text: "recovered" });
     expect(seen).toHaveLength(2);
     expect(plan.failure).toBeUndefined();
   });

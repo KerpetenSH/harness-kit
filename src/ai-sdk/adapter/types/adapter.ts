@@ -28,6 +28,11 @@ export interface AiSdkAdapterOptions {
    * adapter's `formatOnEveryCall`.
    */
   readonly formatOnEveryCall?: boolean;
+  /**
+   * Whether the model already reads a stream for every call and hands its text on itself. `false` unless set;
+   * `AiSdkAdapter.fromSettings` sets it to the provider adapter's `streamsEveryCall`.
+   */
+  readonly streamsEveryCall?: boolean;
   /** Asks the underlying provider for the model's context window in tokens. */
   readonly contextWindow?: (signal: AbortSignal) => Promise<number | undefined>;
 }
@@ -44,6 +49,13 @@ export interface SessionOptions {
   readonly maxRetries: number;
   readonly identity: SessionIdentitySource | undefined;
   readonly formatOnEveryCall: boolean;
+  readonly streamsEveryCall: boolean;
+}
+
+export interface RecordedSession {
+  readonly messages: readonly ModelMessage[];
+  readonly stableEnd: number;
+  readonly activeBackground?: number | undefined;
 }
 
 export interface CacheOptions {

@@ -2,7 +2,10 @@ import { registeredName } from "../container/container-utils.ts";
 import { KitNames } from "../container/KitNames.ts";
 import type { WorkflowBase } from "../workflow/WorkflowBase.ts";
 import { Cli } from "./Cli.ts";
+import { CommandCall } from "./CommandCall.ts";
 import { CommandLine } from "./CommandLine.ts";
+import { LineLoop } from "./LineLoop.ts";
+import { TerminalLines } from "./TerminalLines.ts";
 import type { CommandSpec, CreateCliOptions, ExposedCommand, Io } from "./types/cli.ts";
 
 /** The names as command line flags: `--name`. */
@@ -10,7 +13,7 @@ export function flagNames(names: readonly string[]): readonly string[] {
   return names.map((name) => `--${name}`);
 }
 
-/** Builds a `Cli` from an ordered list of `@Workflow` command classes and/or plain CLI commands. */
+/** Builds a `Cli` from an ordered list of `@Workflow` command classes, plain and interactive CLI commands. */
 export async function createCli(options: CreateCliOptions): Promise<Cli> {
   const io = options.io ?? (await options.app.resolve<Io>(KitNames.IO));
   const commands = new Map<string, ExposedCommand>();
@@ -28,12 +31,27 @@ export async function createCli(options: CreateCliOptions): Promise<Cli> {
         options: entry.options ?? {},
         ...(entry.oneOf === undefined ? {} : { oneOf: entry.oneOf }),
         ...(entry.actions === undefined ? {} : { actions: entry.actions }),
+        ...(entry.positionals === undefined ? {} : { positionals: entry.positionals }),
       };
 
       commands.set(entry.name, {
         line: new CommandLine(options.name, spec, entry.description),
         handler: {
-          bind: (args) => () => entry.run(args, io),
+          bind: (args) => {
+            if ("run" in entry) return () => entry.run(args, io);
+
+            return async () => {
+              const lines = options.lines?.() ?? new TerminalLines();
+
+              try {
+                const call = CommandCall.current(`the ${entry.name} command`);
+
+                return await new LineLoop(await entry.start(args, io), lines, io, call).run();
+              } finally {
+                lines.close();
+              }
+            };
+          },
         },
       });
 
@@ -70,5 +88,5 @@ export async function createCli(options: CreateCliOptions): Promise<Cli> {
     throw new Error(`the CLI ${options.name} lists ${missing.join(", ")}, which is not registered in the container`);
   }
 
-  return new Cli(options.name, options.version, io, commands);
+  return new Cli(options.name, options.version, io, commands, options.defaultCommand);
 }

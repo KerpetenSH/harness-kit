@@ -1,8 +1,20 @@
 import type { z } from "zod";
 import type { BudgetLimits, PartialReason, UsageTotals } from "../../budget/types/budget.ts";
-import type { CallUsage, FinalizeOutcome, LlmAdapter, SessionFailureKind } from "../../llm/types/llm.ts";
+import type {
+  CallUsage,
+  FinalizeOutcome,
+  LlmAdapter,
+  LlmSession,
+  LlmToolCall,
+  LlmToolResult,
+  ResumableSession,
+  SessionFailureKind,
+  SessionRecord,
+} from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
-import type { ToolClass } from "../../tool/types/tool.ts";
+import type { ToolClass, ToolInterceptor } from "../../tool/types/tool.ts";
+import type { ContextGauge } from "../ContextGauge.ts";
+import type { SessionCompactor } from "../SessionCompactor.ts";
 
 export type HarnessLogFields = Readonly<Record<string, string | number | boolean | undefined>>;
 
@@ -24,6 +36,19 @@ export interface HarnessDeclaration<Output = unknown> {
   readonly permissions?: readonly string[];
   readonly output?: z.ZodType<Output>;
   readonly finalizeRequest?: string;
+  /**
+   * `true` hides a tool from the model when the run's permission group misses a permission of one of its required
+   * uses, and the run starts without it. Left out, such a run does not start.
+   */
+  readonly toolsByGrant?: boolean;
+}
+
+/**
+ * A harness declaration whose `tools` is a function, for tools only known when the program starts. The kit calls it
+ * once, when the tools are first read: at `HarnessApplication.create` at the latest. A tool name is unique in a program.
+ */
+export interface StartupHarnessDeclaration<Output = unknown> extends Omit<HarnessDeclaration<Output>, "tools"> {
+  readonly tools: () => readonly ToolClass[];
 }
 
 export interface HarnessSpec {
@@ -33,6 +58,7 @@ export interface HarnessSpec {
   readonly permissions?: readonly string[];
   readonly output?: z.ZodType;
   readonly finalizeRequest?: string;
+  readonly toolsByGrant?: boolean;
 }
 
 export interface HarnessOptions {
@@ -59,7 +85,89 @@ export interface HarnessOptions {
    * (`SessionCompactor.DEFAULT`).
    */
   readonly compaction?: Compaction;
+  /**
+   * Cancels the run when it aborts: the model call under way is aborted, a tool call is no longer waited for, and
+   * the run returns with the reason `cancelled`, without a final answer.
+   */
+  readonly signal?: AbortSignal;
+  /** Tells the caller what the run does while it does it; a list tells every listener, in its order. */
+  readonly events?: HarnessEvents | readonly HarnessEvents[];
+  /**
+   * Stand around every tool call of the run but a notebook's, in order: `before` refuses a call or changes its input,
+   * `after` changes what the model is sent. Their time counts against the deadlines unless they wait in `offTheClock`.
+   */
+  readonly interceptors?: readonly ToolInterceptor[];
 }
+
+/**
+ * What a harness run tells its caller while it runs. A listener that throws ends the run with its error; one marked
+ * `isolate` is named in a warning of the run's log instead and gets no further event. A rejected promise is a throw.
+ */
+export interface HarnessEvents {
+  /** The name of the listener in that warning; left out, its place in the list. */
+  readonly name?: string;
+  readonly isolate?: boolean;
+  /** A piece of the text the model is writing, as it arrives; a model client that does not stream never sends one. */
+  onText?(delta: string): void;
+  /** A tool call the model made, right before the tool runs or the call is refused. */
+  onToolStart?(call: LlmToolCall): void;
+  /** What the model is sent for a tool call: the tool's output, or the error that took its place. */
+  onToolEnd?(call: LlmToolCall, result: LlmToolResult): void;
+  /** A model step that ended, with its token counts. */
+  onStep?(usage: CallUsage): void;
+}
+
+/** The options of a harness run that belong to one turn of a conversation. */
+export type TurnKey = "limits" | "run" | "signal" | "events" | "assignments";
+
+/** What a conversation is opened with: a run's options without those of one turn, and a transcript to go on from. */
+export type ConversationOptions<Options extends HarnessOptions = HarnessOptions> = Omit<Options, TurnKey> & {
+  readonly transcript?: ConversationTranscript;
+};
+
+/** What one message of a conversation is answered with. `run` left out is the run open when the message is sent. */
+export interface TurnOptions {
+  readonly limits: BudgetLimits;
+  readonly run?: Run;
+  readonly signal?: AbortSignal;
+  readonly events?: HarnessEvents | readonly HarnessEvents[];
+}
+
+/** A conversation as JSON, to save and to open a later conversation with. */
+export interface ConversationTranscript {
+  readonly harness: string;
+  readonly turns: number;
+  readonly session: SessionRecord;
+}
+
+/** The session a conversation keeps between its turns, with what measures and compacts it. */
+export interface HeldSession {
+  readonly session: LlmSession;
+  readonly live: ResumableSession | undefined;
+  readonly gauge: ContextGauge;
+  readonly compactor: SessionCompactor<never>;
+  compactDue: boolean;
+  offered: readonly string[];
+}
+
+export interface OpenTurn {
+  readonly message: string;
+  readonly held: HeldSession | undefined;
+  readonly record: SessionRecord | undefined;
+}
+
+export interface DrivenRun {
+  readonly run: HarnessRun<unknown>;
+  readonly held: HeldSession;
+}
+
+export interface TurnOutcome {
+  readonly run: HarnessRun<string>;
+  readonly held: HeldSession | undefined;
+}
+
+/** Answers one message of a conversation; the harness gives it to the `Conversation` it opens. */
+export type TurnRunner = (turn: OpenTurn, options: TurnOptions) => Promise<TurnOutcome>;
 
 /**
  * What a harness wants kept when its session is compacted. `instructions` tell the model what to write, as the
@@ -166,3 +274,5 @@ export type CheckpointOutcome =
       readonly error: string;
       readonly usage: readonly CallUsage[];
     };
+
+export type MadeCheckpoint = Extract<CheckpointOutcome, { ok: true }>;

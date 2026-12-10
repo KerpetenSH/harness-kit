@@ -28,12 +28,13 @@ describe("smoke test helpers", () => {
   test("reads the entry points and splits the peers of this package", () => {
     const manifest = readManifest(root);
 
-    expect(Object.keys(manifest.entries)).toEqual([".", "./ai-sdk"]);
+    expect(Object.keys(manifest.entries)).toEqual([".", "./ai-sdk", "./mcp"]);
     expect(manifest.requiredPeers).toEqual(["@asenajs/ioc", "zod"]);
 
     expect(manifest.optionalPeers).toEqual([
       "@ai-sdk/anthropic",
       "@ai-sdk/openai",
+      "@modelcontextprotocol/client",
       "@openrouter/ai-sdk-provider",
       "ai",
     ]);

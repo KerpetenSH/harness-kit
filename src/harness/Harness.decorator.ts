@@ -3,8 +3,9 @@ import { KitKinds } from "../container/KitKinds.ts";
 import { kebabName } from "../harness-kit-utils.ts";
 import { ClassMetadata } from "../metadata/ClassMetadata.ts";
 import { isPermission } from "../permission/permission-utils.ts";
+import type { ToolClass } from "../tool/types/tool.ts";
 import type { HarnessBase } from "./HarnessBase.ts";
-import type { HarnessDeclaration, HarnessSpec } from "./types/harness.ts";
+import type { HarnessDeclaration, HarnessSpec, StartupHarnessDeclaration } from "./types/harness.ts";
 
 const SPECS = new ClassMetadata<HarnessSpec>("Harness");
 
@@ -13,8 +14,8 @@ const SPECS = new ClassMetadata<HarnessSpec>("Harness");
  * derived from the class name in kebab-case without any trailing `Harness` suffix. When `permissions` is omitted,
  * the kit derives them from the harness's tools at startup.
  */
-export function Harness<Output = unknown>(declaration: HarnessDeclaration<Output>) {
-  const { name, permissions, tools, output, finalizeRequest } = declaration;
+export function Harness<Output = unknown>(declaration: HarnessDeclaration<Output> | StartupHarnessDeclaration<Output>) {
+  const { name, permissions, output, finalizeRequest, toolsByGrant } = declaration;
 
   if (permissions !== undefined) {
     if (!Array.isArray(permissions)) throw new Error(`harness ${name ?? "(unnamed)"} needs a permissions list`);
@@ -39,12 +40,42 @@ export function Harness<Output = unknown>(declaration: HarnessDeclaration<Output
   return (target: abstract new (...args: never[]) => HarnessBase): void => {
     const resolvedName = name ?? kebabName(target.name, "Harness");
 
+    let listed: readonly ToolClass[] | undefined;
+    let listing = false;
+
     const spec: HarnessSpec = {
       name: resolvedName,
-      tools,
+      get tools(): readonly ToolClass[] {
+        if (listed !== undefined) return listed;
+
+        if (listing) {
+          throw new Error(`harness ${resolvedName} reads its own tool list while its tools function gives that list`);
+        }
+
+        listing = true;
+
+        let given: unknown;
+
+        try {
+          given = typeof declaration.tools === "function" ? declaration.tools() : declaration.tools;
+        } finally {
+          listing = false;
+        }
+
+        if (!Array.isArray(given)) {
+          throw new Error(
+            `harness ${resolvedName} has no tool list; tools is a list of tool classes or a function that returns one`,
+          );
+        }
+
+        listed = [...given];
+
+        return listed;
+      },
       ...(permissions === undefined ? {} : { permissions }),
       ...(output === undefined ? {} : { output }),
       ...(finalizeRequest === undefined ? {} : { finalizeRequest }),
+      ...(toolsByGrant === true ? { toolsByGrant } : {}),
     };
 
     SPECS.set(target, spec);

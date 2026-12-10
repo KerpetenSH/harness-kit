@@ -10,11 +10,27 @@ export class CommandArgs {
   public readonly action: string | undefined;
   public readonly flags: ParsedValues;
   private readonly spec: CommandSpec;
+  private readonly positionals: readonly string[];
 
-  public constructor(spec: CommandSpec, action: string | undefined, flags: ParsedValues) {
+  public constructor(
+    spec: CommandSpec,
+    action: string | undefined,
+    flags: ParsedValues,
+    positionals: readonly string[] = [],
+  ) {
     this.spec = spec;
     this.action = action;
     this.flags = flags;
+    this.positionals = positionals;
+  }
+
+  /** The argument the line gives at the place of `name` in the spec's `positionals`, or `undefined`. */
+  public positional(name: string): string | undefined {
+    const index = (this.spec.positionals ?? []).indexOf(name);
+
+    if (index === -1) throw new Error(`the ${this.spec.name} command declares no positional argument ${name}`);
+
+    return this.positionals[index];
   }
 
   /** The value of the string option `name`, or `undefined` when the line does not give it. */

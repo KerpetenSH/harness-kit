@@ -84,7 +84,7 @@ describe("model client", () => {
     const conversation = c.start(INPUT);
     const record = recorder((call) => ({ ...call, output: { ok: true }, isError: false }));
 
-    expect(await conversation.runTools(record.hooks, signal())).toEqual({ ok: true, steps: 2 });
+    expect(await conversation.runTools(record.hooks, signal())).toEqual({ ok: true, steps: 2, text: "done" });
     expect(record.ran).toMatchObject([{ name: "read_file", input: { path: "a.ts" } }]);
     expect(record.usage[0]).toEqual({ inputTokens: 50, outputTokens: 5, cacheReadTokens: 40, cacheWriteTokens: 3 });
     expect(record.usage.length).toBe(2);
@@ -115,6 +115,14 @@ describe("model client", () => {
 
     expect(JSON.stringify(tool)).toContain('"toolCallId":"');
     expect(JSON.stringify(tool)).toContain('"type":"json","value":{"ok":true}');
+  });
+
+  test("a tool named like a property of every object is still offered to the model", async () => {
+    const { client: c, calls } = client([{ text: "done" }]);
+    const conversation = c.start({ ...INPUT, tools: [READ, { ...READ, name: "__proto__" }] });
+
+    expect(await conversation.runTools(recorder().hooks, signal())).toEqual({ ok: true, steps: 1, text: "done" });
+    expect(calls[0]?.tools?.map((t) => t.name)).toEqual(["read_file", "__proto__"]);
   });
 
   test("an error tool result goes back as an error", async () => {

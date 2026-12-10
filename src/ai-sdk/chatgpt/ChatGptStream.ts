@@ -1,15 +1,16 @@
 import { APICallError } from "ai";
-import { ChatGptError } from "./ChatGptError.ts";
+import { writeText } from "../adapter/adapter-utils.ts";
 import type {
   EndPart,
   FinishPart,
   GeneratedContent,
   GenerateResult,
-  IncompleteEvent,
   StreamPart,
   StreamResult,
   TextSlot,
-} from "./types/chatgpt.ts";
+} from "../adapter/types/stream.ts";
+import { ChatGptError } from "./ChatGptError.ts";
+import type { IncompleteEvent } from "./types/chatgpt.ts";
 
 /**
  * Reads one streamed Responses API answer into the result of a non-streaming call. The answer counts only when
@@ -206,6 +207,8 @@ export class ChatGptStream {
         const slot = this.open.get(`${part.type === "text-delta" ? "text" : "reasoning"}:${part.id}`);
 
         if (slot !== undefined) slot.text += part.delta;
+
+        if (part.type === "text-delta") writeText(part.delta);
 
         break;
       }

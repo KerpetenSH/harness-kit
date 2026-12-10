@@ -6,6 +6,7 @@ import { PermissionGroupError } from "../permission/PermissionGroupError.ts";
 import { grants } from "../permission/permission-utils.ts";
 import type { PermissionGrant } from "../permission/types/permission.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
+import type { ToolClass } from "../tool/types/tool.ts";
 import type { DeclaredGroups, OptionalGap, PermissionNeed } from "./types/wiring.ts";
 import { WiringError } from "./WiringError.ts";
 import { harnessPermissions } from "./wiring-utils.ts";
@@ -85,8 +86,13 @@ export class HarnessWiring {
     return needs;
   }
 
-  /** The permissions a run of the harness cannot start without: those of its tools' required uses. */
+  /**
+   * The permissions a run of the harness cannot start without: those of its tools' required uses, and none for a
+   * harness with `toolsByGrant`.
+   */
   public static required(harness: HarnessClass): readonly string[] {
+    if (harnessSpec(harness).toolsByGrant === true) return [];
+
     return [
       ...new Set(
         HarnessWiring.needs(harness)
@@ -102,8 +108,8 @@ export class HarnessWiring {
   }
 
   /**
-   * Refuses a grant that misses a required permission of any of the harnesses, and returns the optional uses it does
-   * not give.
+   * Refuses a grant that misses a permission one of the harnesses cannot start without, and returns the uses it does
+   * not give in the others: the optional ones, and those that hide a tool of a harness with `toolsByGrant`.
    */
   public static admit(harnesses: readonly HarnessClass[], grant: PermissionGrant): readonly OptionalGap[] {
     const missing = new Set<string>();
@@ -122,7 +128,14 @@ export class HarnessWiring {
 
         const { harness: name, tool, capability, permission } = need;
 
-        gaps.push({ harness: name, tool, capability, permission, group: grant.group });
+        gaps.push({
+          harness: name,
+          tool,
+          capability,
+          permission,
+          group: grant.group,
+          ...(need.required ? { hidesTool: true as const } : {}),
+        });
       }
     }
 
@@ -140,7 +153,7 @@ export class HarnessWiring {
     const twice: string[] = [];
     const unmarked: string[] = [];
     const capabilities: string[] = [];
-    const names = new Set<string>();
+    const names = new Map<string, ToolClass>();
     const used = new Set<string>();
 
     for (const [index, tool] of spec.tools.entries()) {
@@ -159,9 +172,14 @@ export class HarnessWiring {
         continue;
       }
 
-      if (names.has(marked.name)) twice.push(`harness ${spec.name} has two tools named ${marked.name}`);
+      const first = names.get(marked.name);
 
-      names.add(marked.name);
+      if (first === tool) twice.push(`harness ${spec.name} has two tools named ${marked.name}`);
+      else if (first !== undefined) {
+        twice.push(`harness ${spec.name} has two tools named ${marked.name}: ${first.name} and ${tool.name}`);
+      }
+
+      names.set(marked.name, first ?? tool);
 
       for (const use of marked.uses) {
         const capability = HarnessWiring.find(() => capabilitySpec(use.capability));

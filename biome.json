@@ -55,7 +55,51 @@
   },
   "overrides": [
     {
-      "includes": ["src/**", "!src/ai-sdk/**"],
+      "includes": ["src/**", "!src/ai-sdk/**", "!src/mcp/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["ai", "ai/**", "@ai-sdk/**", "@openrouter/**"],
+                    "message": "Model SDK packages are imported only under src/ai-sdk/."
+                  },
+                  {
+                    "group": ["@modelcontextprotocol/**"],
+                    "message": "The MCP client is imported only under src/mcp/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/ai-sdk/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@modelcontextprotocol/**"],
+                    "message": "The MCP client is imported only under src/mcp/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/mcp/**"],
       "linter": {
         "rules": {
           "style": {

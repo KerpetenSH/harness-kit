@@ -4,6 +4,11 @@ export type LanguageModelV4CallOptions = MockLanguageModelV4["doGenerateCalls"][
 
 export type LanguageModelV4GenerateResult = Awaited<ReturnType<MockLanguageModelV4["doGenerate"]>>;
 
+export type LanguageModelV4StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
+
+export type LanguageModelV4StreamPart =
+  LanguageModelV4StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
+
 export interface ScriptedCall {
   readonly name: string;
   readonly input?: unknown;
@@ -26,4 +31,5 @@ export interface Usage {
 export interface ScriptedModel {
   readonly model: MockLanguageModelV4;
   readonly calls: LanguageModelV4CallOptions[];
+  readonly streams: { count: number };
 }

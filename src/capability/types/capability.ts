@@ -1,3 +1,4 @@
+import type { Run } from "../../run/Run.ts";
 import type { RunKey } from "../../run/RunKey.ts";
 import type { RunClass } from "../../run/types/run.ts";
 
@@ -18,6 +19,27 @@ export interface CapabilitySpec {
 }
 
 export type CapabilityClass<T extends object = object> = abstract new (...args: never[]) => T;
+
+/** The parts every `defineCapability` definition has; the name is required, as there is no class to take it from. */
+export interface CapabilityDefinitionParts {
+  readonly name: string;
+  readonly description?: string;
+  readonly permission?: string;
+}
+
+/** A capability built once for the program: `create` gives its instance. */
+export interface ProgramCapabilityDefinition<T extends object> extends CapabilityDefinitionParts {
+  readonly scope?: undefined;
+  readonly create: () => T;
+}
+
+/** A capability built once per run: `create` gets the run, to read its values with `run.get(key)`. */
+export interface RunCapabilityDefinition<T extends object> extends CapabilityDefinitionParts {
+  readonly scope: "run";
+  readonly create: (run: Run) => T;
+}
+
+export type CapabilityDefinition<T extends object> = ProgramCapabilityDefinition<T> | RunCapabilityDefinition<T>;
 
 export type UseTarget = RunClass | RunKey<unknown>;
 

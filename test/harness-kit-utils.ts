@@ -17,6 +17,8 @@ import type { Recorded } from "./types/fakes.ts";
 import type {
   LanguageModelV4CallOptions,
   LanguageModelV4GenerateResult,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
   Scripted,
   ScriptedModel,
   Usage,
@@ -77,10 +79,10 @@ export function spyToolbox(harness: HarnessBase): Recorded[] {
     const box = toolbox(capabilities);
     const execute = box.execute.bind(box);
 
-    box.execute = (name, input) => {
+    box.execute = (name, input, signal) => {
       executed.push({ name, input });
 
-      return execute(name, input);
+      return execute(name, input, signal);
     };
 
     return box;
@@ -171,40 +173,81 @@ function result(scripted: Scripted, usage: Usage = { input: 100, output: 10 }): 
   };
 }
 
+function streamed(generated: LanguageModelV4GenerateResult): LanguageModelV4StreamResult {
+  const parts: LanguageModelV4StreamPart[] = [{ type: "stream-start", warnings: [] }];
+
+  for (const [index, part] of generated.content.entries()) {
+    if (part.type === "tool-call") {
+      parts.push(part);
+      continue;
+    }
+
+    if (part.type !== "text") throw new Error(`the scripted stream has no part for ${part.type}`);
+
+    const id = `text-${index}`;
+
+    parts.push({ type: "text-start", id });
+
+    for (const piece of part.text.split(/(?<= )/)) parts.push({ type: "text-delta", id, delta: piece });
+
+    parts.push({ type: "text-end", id });
+  }
+
+  parts.push({ type: "finish", finishReason: generated.finishReason, usage: generated.usage });
+
+  return {
+    stream: new ReadableStream({
+      start(controller) {
+        for (const part of parts) controller.enqueue(part);
+
+        controller.close();
+      },
+    }),
+  };
+}
+
 export function scriptedModel(script: readonly (Scripted | [Scripted, Usage])[]): ScriptedModel {
   const calls: LanguageModelV4CallOptions[] = [];
+  const streams = { count: 0 };
   let index = 0;
+
+  const next = async (options: LanguageModelV4CallOptions): Promise<LanguageModelV4GenerateResult> => {
+    calls.push(options);
+
+    const entry = script[index++];
+
+    if (entry === undefined) throw new Error(`the script has no call ${index}`);
+
+    const [scripted, usage] = Array.isArray(entry) ? entry : [entry, undefined];
+
+    if ("error" in scripted) throw scripted.error;
+
+    if ("wait" in scripted) {
+      await new Promise<void>((_resolve, reject) => {
+        const signal = options.abortSignal;
+
+        if (signal === undefined) return;
+        if (signal.aborted) reject(signal.reason);
+
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
+
+    return result(scripted as Scripted, usage);
+  };
 
   const model = new MockLanguageModelV4({
     provider: "mock",
     modelId: "mock-model",
-    doGenerate: async (options) => {
-      calls.push(options);
+    doGenerate: next,
+    doStream: async (options) => {
+      streams.count++;
 
-      const entry = script[index++];
-
-      if (entry === undefined) throw new Error(`the script has no call ${index}`);
-
-      const [scripted, usage] = Array.isArray(entry) ? entry : [entry, undefined];
-
-      if ("error" in scripted) throw scripted.error;
-
-      if ("wait" in scripted) {
-        await new Promise<void>((_resolve, reject) => {
-          const signal = options.abortSignal;
-
-          if (signal === undefined) return;
-          if (signal.aborted) reject(signal.reason);
-
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        });
-      }
-
-      return result(scripted as Scripted, usage);
+      return streamed(await next(options));
     },
   });
 
-  return { model, calls };
+  return { model, calls, streams };
 }
 
 export function promptText(call: { prompt: unknown } | undefined): string {

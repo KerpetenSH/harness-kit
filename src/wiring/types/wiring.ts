@@ -11,11 +11,15 @@ export interface PermissionNeed {
   readonly required: boolean;
 }
 
-/** An optional capability that the run's permission group does not give; its field reads `undefined`. */
+/**
+ * A capability the run's permission group does not give, in a run that starts all the same: an optional one reads
+ * `undefined`; a required one of a harness with `toolsByGrant` hides its tool (`hidesTool`).
+ */
 export interface OptionalGap {
   readonly harness: string;
   readonly tool: string;
   readonly capability: string;
   readonly permission: string;
   readonly group: string;
+  readonly hidesTool?: true;
 }

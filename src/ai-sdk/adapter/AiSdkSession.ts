@@ -1,6 +1,7 @@
 import {
   generateText,
   type JSONValue,
+  type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
   NoObjectGeneratedError,
@@ -15,8 +16,9 @@ import {
   type ToolResultPart,
   type ToolSet,
   tool,
+  wrapLanguageModel,
 } from "ai";
-import type { z } from "zod";
+import { z } from "zod";
 import { errorText, sentChars } from "../../harness-kit-utils.ts";
 import type {
   CallUsage,
@@ -25,20 +27,26 @@ import type {
   LlmSession,
   LlmToolCall,
   LlmToolResult,
+  ReplyOutcome,
   SessionFailureKind,
   SessionInput,
   SessionMessage,
+  SessionRecord,
   SummaryOptions,
   SummaryOutcome,
   ToolPhaseHooks,
   ToolPhaseOutcome,
 } from "../../llm/types/llm.ts";
+import type { ToolSpec } from "../../tool/types/tool.ts";
 import type { CacheMarker, EffortOptions, SessionIdentity } from "../provider/types/provider.ts";
-import { isContextOverflow } from "./adapter-utils.ts";
+import { isContextOverflow, streamingTo } from "./adapter-utils.ts";
 import { SessionTranscript } from "./SessionTranscript.ts";
+import { StreamedCall } from "./StreamedCall.ts";
+import { recordedSession } from "./schemas/record-schema.ts";
 import type {
   CacheOptions,
   ClosingStep,
+  RecordedSession,
   SessionOptions,
   SummaryPayload,
   ToolExecuteOptions,
@@ -46,7 +54,11 @@ import type {
 } from "./types/adapter.ts";
 
 export class AiSdkSession implements LlmSession {
+  public static readonly RECORD_KIND = "ai-sdk";
+
   private static readonly FINALIZE_ATTEMPTS = 3;
+
+  private static readonly NO_REPLY = "the model wrote no reply";
 
   private static readonly CUT_OFF_TOOL_CALL = "not run: the answer was cut off";
 
@@ -70,9 +82,10 @@ export class AiSdkSession implements LlmSession {
   };
 
   private readonly options: SessionOptions;
-  private readonly input: SessionInput;
+  private input: SessionInput;
   private readonly system: SystemModelMessage;
   private readonly identity: SessionIdentity | undefined;
+  private streamedModel: Exclude<LanguageModel, string> | undefined;
   private messages: ModelMessage[];
   private stableEnd = 0;
   private activeBackground: number | undefined;
@@ -85,6 +98,8 @@ export class AiSdkSession implements LlmSession {
     this.identity = options.identity?.(crypto.randomUUID());
     this.system = { role: "system", content: input.instructions, ...AiSdkSession.marker(options.cache) };
     this.messages = [{ role: "user", content: input.context }];
+
+    if (input.record !== undefined) this.resume(input.record);
   }
 
   private static marker(cache: CacheMarker | undefined): CacheOptions {
@@ -114,10 +129,9 @@ export class AiSdkSession implements LlmSession {
   }
 
   private static toolSet(input: SessionInput, hooks?: ToolPhaseHooks): ToolSet {
-    const tools: ToolSet = {};
-
-    for (const spec of input.tools) {
-      tools[spec.name] =
+    return Object.fromEntries(
+      input.tools.map((spec) => [
+        spec.name,
         hooks === undefined
           ? tool({ description: spec.description, inputSchema: spec.input })
           : tool({
@@ -126,10 +140,9 @@ export class AiSdkSession implements LlmSession {
               execute: (input: unknown, { toolCallId }: ToolExecuteOptions) =>
                 hooks.runTool({ id: toolCallId, name: spec.name, input }),
               toModelOutput: ({ output }: ToolOutputOptions) => AiSdkSession.modelOutput(output),
-            });
-    }
-
-    return tools;
+            }),
+      ]),
+    );
   }
 
   private static withAnswers(
@@ -169,11 +182,47 @@ export class AiSdkSession implements LlmSession {
     return joined;
   }
 
-  private common() {
+  private resume(record: SessionRecord): void {
+    if (record.kind !== AiSdkSession.RECORD_KIND) {
+      throw new Error(
+        `the session record is of the kind ${JSON.stringify(record.kind)}, not ${JSON.stringify(AiSdkSession.RECORD_KIND)}; a session goes on only from a record its own adapter wrote`,
+      );
+    }
+
+    const parsed = recordedSession.safeParse(record.state);
+
+    if (!parsed.success) throw new Error(`the session record cannot be read: ${z.prettifyError(parsed.error)}`);
+
+    const { messages, stableEnd, activeBackground } = parsed.data;
+
+    if (stableEnd >= messages.length || (activeBackground !== undefined && activeBackground >= messages.length)) {
+      throw new Error("the session record cannot be read: its stable start lies after its last message");
+    }
+
+    this.messages = [...messages];
+    this.stableEnd = stableEnd;
+    this.activeBackground = activeBackground;
+  }
+
+  private streamed(): Exclude<LanguageModel, string> {
+    if (this.options.streamsEveryCall) return this.options.model;
+
+    this.streamedModel ??= wrapLanguageModel({
+      model: this.options.model,
+      middleware: {
+        specificationVersion: "v4",
+        wrapGenerate: async ({ doStream }) => new StreamedCall().read(await doStream()),
+      },
+    });
+
+    return this.streamedModel;
+  }
+
+  private common(listening = false) {
     const providerOptions = AiSdkSession.joined(this.options.effort, this.identity?.providerOptions);
 
     return {
-      model: this.options.model,
+      model: listening ? this.streamed() : this.options.model,
       ...(this.options.maxOutputTokens === undefined ? {} : { maxOutputTokens: this.options.maxOutputTokens }),
       maxRetries: this.options.maxRetries,
       ...(this.identity === undefined ? {} : { headers: { ...this.identity.headers } }),
@@ -338,8 +387,10 @@ export class AiSdkSession implements LlmSession {
   public async runTools(hooks: ToolPhaseHooks, signal: AbortSignal): Promise<ToolPhaseOutcome> {
     let steps = 0;
 
+    const { onText } = hooks;
+
     const agent = new ToolLoopAgent({
-      ...this.common(),
+      ...this.common(onText !== undefined),
       ...this.stepOutput(),
       instructions: this.system,
       tools: AiSdkSession.toolSet(this.input, hooks),
@@ -365,15 +416,22 @@ export class AiSdkSession implements LlmSession {
 
     this.closing = undefined;
 
+    const generate = () => agent.generate({ messages: [...this.messages], abortSignal: signal });
+
     try {
-      const result = await agent.generate({ messages: [...this.messages], abortSignal: signal });
+      const result = await (onText === undefined ? generate() : streamingTo(onText, generate));
 
       this.closing = this.closingStep(result.steps, () => result.output);
 
       const last = result.steps.at(-1);
       const cutOff = last !== undefined && last.finishReason === "length" && last.toolCalls.length === 0;
 
-      return cutOff ? { ok: true, steps, cutOff } : { ok: true, steps };
+      return {
+        ok: true,
+        steps,
+        ...(cutOff ? { cutOff } : {}),
+        ...(last === undefined || last.toolCalls.length > 0 ? {} : { text: last.text }),
+      };
     } catch (error) {
       return { ok: false, kind: this.failureKind(error, signal), error: AiSdkSession.message(error), steps };
     }
@@ -492,6 +550,58 @@ export class AiSdkSession implements LlmSession {
         usage: callUsage === undefined ? AiSdkSession.UNKNOWN_USAGE : AiSdkSession.usageOf(callUsage),
       };
     }
+  }
+
+  public async reply(request: string, signal: AbortSignal, onText?: (delta: string) => void): Promise<ReplyOutcome> {
+    const asked: ModelMessage = { role: "user", content: request };
+    let callUsage: LanguageModelUsage | undefined;
+
+    const generate = () =>
+      generateText({
+        ...this.common(onText !== undefined),
+        system: this.system,
+        tools: AiSdkSession.toolSet(this.input),
+        messages: this.prepared([...this.messages, asked], true),
+        toolChoice: "none",
+        abortSignal: signal,
+        onLanguageModelCallEnd: (event) => {
+          callUsage = event.usage;
+        },
+      });
+
+    this.closing = undefined;
+
+    try {
+      const result = await (onText === undefined ? generate() : streamingTo(onText, generate));
+      const usage = AiSdkSession.usageOf(result.usage);
+
+      if (result.text.trim() === "") return { ok: false, kind: "model_error", error: AiSdkSession.NO_REPLY, usage };
+
+      this.messages.push(asked, ...result.response.messages);
+
+      return { ok: true, text: result.text, usage };
+    } catch (error) {
+      return {
+        ok: false,
+        kind: this.failureKind(error, signal),
+        error: AiSdkSession.message(error),
+        usage: callUsage === undefined ? AiSdkSession.UNKNOWN_USAGE : AiSdkSession.usageOf(callUsage),
+      };
+    }
+  }
+
+  public retool(tools: readonly ToolSpec[]): void {
+    this.input = { ...this.input, tools };
+  }
+
+  public record(): SessionRecord {
+    const state: RecordedSession = {
+      messages: this.messages,
+      stableEnd: this.stableEnd,
+      activeBackground: this.activeBackground,
+    };
+
+    return { kind: AiSdkSession.RECORD_KIND, state: JSON.parse(JSON.stringify(state)) };
   }
 
   public async closingAnswer<T>(output: z.ZodType<T>): Promise<ClosingAnswer<T> | undefined> {

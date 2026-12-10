@@ -8,16 +8,30 @@ import type { ExposedCommand, Io } from "./types/cli.ts";
  * `ExitCode.USAGE`; an error the command throws while it runs is thrown on.
  */
 export class Cli {
+  private static readonly OWN: ReadonlySet<string> = new Set(["--help", "-h", "--version", "-v"]);
+
   public readonly name: string;
   public readonly version: string;
   private readonly io: Io;
   private readonly commands: ReadonlyMap<string, ExposedCommand>;
+  private readonly fallback: string | undefined;
 
-  public constructor(name: string, version: string, io: Io, commands: ReadonlyMap<string, ExposedCommand>) {
+  public constructor(
+    name: string,
+    version: string,
+    io: Io,
+    commands: ReadonlyMap<string, ExposedCommand>,
+    fallback?: string,
+  ) {
+    if (fallback !== undefined && !commands.has(fallback)) {
+      throw new Error(`the CLI ${name} has the default command ${fallback}, which it does not list`);
+    }
+
     this.name = name;
     this.version = version;
     this.io = io;
     this.commands = commands;
+    this.fallback = fallback;
   }
 
   public get usage(): string {
@@ -31,13 +45,16 @@ export class Cli {
       ...lines.flatMap((line) => [`  ${line.usageLine()}`, `      ${line.description}`]),
       `  ${name} --version | --help`,
       "",
+      ...(this.fallback === undefined ? [] : [`without a command: ${this.fallback}`]),
       ...lines.flatMap((line) => line.usageNotes()),
     ].join("\n");
   }
 
   public async run(argv: readonly string[]): Promise<number> {
-    const { io } = this;
-    const [name, ...rest] = argv;
+    const { io, fallback } = this;
+    const [first] = argv;
+    const unnamed = first === undefined || (first.startsWith("-") && !Cli.OWN.has(first));
+    const [name, ...rest] = fallback !== undefined && unnamed ? [fallback, ...argv] : argv;
 
     if (name === undefined || name === "--help" || name === "-h" || name === "help") {
       io.out(this.usage);
