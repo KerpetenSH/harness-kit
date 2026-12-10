@@ -3,6 +3,7 @@ import {
   ProcessCapability,
   type ProcessOutcome,
   type ProcessResult,
+  type ProcessRunOptions,
   type ProcessSettings,
 } from "../../src/index.ts";
 
@@ -19,6 +20,14 @@ export class ShellProcess extends ProcessCapability {
 
   public gather(script: string, timeoutMs?: number, input?: Uint8Array): Promise<ProcessResult> {
     return this.collect(["-c", script], timeoutMs, input);
+  }
+
+  public runWith(script: string, options: ProcessRunOptions): Promise<ProcessOutcome> {
+    return this.stream(["-c", script], () => true, options);
+  }
+
+  public gatherWith(script: string, options: ProcessRunOptions): Promise<ProcessResult> {
+    return this.collect(["-c", script], options);
   }
 
   protected processSettings(): ProcessSettings {

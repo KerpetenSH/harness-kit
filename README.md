@@ -30,7 +30,7 @@ A class that does work is a component. A decorator marks it, the container build
 
 | Kind | Marked with | What it is |
 |---|---|---|
-| Capability | `@Capability({ name?, description?, permission?, scope? })` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, and can give the program an input on its standard input). With `scope: "run"` it is built once per run. |
+| Capability | `@Capability({ name?, description?, permission?, scope? })` | Reaches outside the program: files, the network, another program (`ProcessCapability`, which kills a program that does not finish within its time limit, 5 minutes at most, can give the program an input on its standard input, and kills it when the `signal` of the run aborts: `collect(args, { timeoutMs, input, signal })`; with `killGroup: true` in its settings the kill reaches the programs that program started too). With `scope: "run"` it is built once per run. |
 | Service | `@Service(name)` or `@Service({ scope: Scope.PROTOTYPE })` from `@asenajs/ioc` | Logic with no outside reach: singleton by default, or per-run with `Scope.PROTOTYPE`. |
 | Tool | `@Tool({ name?, description, input })` | Something a model can call. `input` is a zod schema. |
 | Harness | `@Harness({ name?, tools, permissions?, output?, finalizeRequest?, toolsByGrant? })`, `extends HarnessBase` | A model with tools on one request, with a typed final answer. Its step deadline also ends the wait for a tool call that is still running. |
