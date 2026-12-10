@@ -79,10 +79,10 @@ export function spyToolbox(harness: HarnessBase): Recorded[] {
     const box = toolbox(capabilities);
     const execute = box.execute.bind(box);
 
-    box.execute = (name, input) => {
+    box.execute = (name, input, signal) => {
       executed.push({ name, input });
 
-      return execute(name, input);
+      return execute(name, input, signal);
     };
 
     return box;

@@ -168,6 +168,10 @@ export abstract class HarnessBase<
     return `${tool} did not finish before the time limit; give your final answer now`;
   }
 
+  private static interrupted(tool: string): string {
+    return `the run was cancelled while ${tool} was running; it may have done part of its work`;
+  }
+
   /**
    * What `work` gives, or `undefined` when `deadline` aborts first. `work` is not stopped then: it goes on, and what it
    * gives or throws later is dropped.
@@ -738,7 +742,7 @@ export abstract class HarnessBase<
           return seen({
             id: call.id,
             name: call.name,
-            output: stopped ? this.skippedToolCall.cancelled : HarnessBase.unfinished(call.name),
+            output: stopped ? HarnessBase.interrupted(call.name) : HarnessBase.unfinished(call.name),
             isError: true,
           });
         }

@@ -215,7 +215,8 @@ describe("a conversation", () => {
     const sent = promptText(mock.calls[1]);
 
     expect(sent).toContain('"toolName":"waiting"');
-    expect(sent).toContain("not run: the run was cancelled");
+    expect(sent).toContain("the run was cancelled while waiting was running; it may have done part of its work");
+    expect(sent).not.toContain("not run");
     expect(sent).toContain("What happened?");
   });
 

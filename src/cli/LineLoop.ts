@@ -67,7 +67,7 @@ export class LineLoop {
   }
 
   private async slash(text: string): Promise<boolean> {
-    const [name = "", ...rest] = text.split(/\s+/);
+    const [, name = "", argument = ""] = /^(\S*)\s*([\s\S]*)$/.exec(text) ?? [];
     const commands = this.session.commands ?? {};
 
     if (name === LineLoop.EXIT) return false;
@@ -87,7 +87,7 @@ export class LineLoop {
     }
 
     try {
-      await command.run(rest.join(" "));
+      await command.run(argument);
     } catch (error) {
       this.call.report(errorMessage(error));
     }

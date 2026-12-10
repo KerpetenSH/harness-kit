@@ -137,7 +137,7 @@ describe("positional arguments", () => {
 describe("the default command", () => {
   test("a line without a command runs it, with the flags of the line", async () => {
     expect((await run([], [EchoCommand, SAY], { defaultCommand: "say" })).out).toEqual(["nothing"]);
-    expect((await run(["--loud"], [EchoCommand, SAY], { defaultCommand: "say" })).code).toBe(ExitCode.OK);
+    expect((await run(["--loud"], [EchoCommand, SAY], { defaultCommand: "say" })).out).toEqual(["NOTHING"]);
 
     const named = await run(["echo", "--text", "x"], [EchoCommand, SAY], { defaultCommand: "say" });
 
@@ -162,6 +162,7 @@ describe("the default command", () => {
     const empty = await run([], [SAY]);
 
     expect(empty.code).toBe(ExitCode.USAGE);
+    expect([...empty.out, ...empty.err]).toEqual([empty.usage]);
     expect(empty.usage).not.toContain("without a command");
 
     await expect(run([], [SAY], { defaultCommand: "sing" })).rejects.toThrow(
@@ -185,17 +186,37 @@ describe("an interactive command", () => {
   });
 
   test("a slash command runs, /help lists them, an unknown one is named and /exit ends the loop", async () => {
-    const lines = new ScriptedLines(["/mode loud", "hi", "/nope", "/help", "/exit", "never read"]);
+    const lines = new ScriptedLines([
+      "/mode loud",
+      "hi",
+      "/mode very  loud\tnow",
+      "hi",
+      "/nope",
+      "/help",
+      "/exit",
+      "never read",
+    ]);
+
     const log: string[] = [];
     const ran = await run(["chat"], [chat(lines, log)], { lines: () => lines });
 
     expect(ran.out).toEqual([
       "loud: hi (1 listening)",
+      "very  loud\tnow: hi (1 listening)",
       "unknown command /nope; /help lists the commands",
       ["/mode  sets the mode", "/help  lists these commands", "/exit  ends the session"].join("\n"),
     ]);
 
-    expect(lines.prompts).toEqual(["calm > ", "loud > ", "loud > ", "loud > ", "loud > "]);
+    expect(lines.prompts).toEqual([
+      "calm > ",
+      "loud > ",
+      "loud > ",
+      "very  loud\tnow > ",
+      "very  loud\tnow > ",
+      "very  loud\tnow > ",
+      "very  loud\tnow > ",
+    ]);
+
     expect(log).toEqual(["closed"]);
   });
 
