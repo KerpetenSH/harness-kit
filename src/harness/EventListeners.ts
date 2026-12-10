@@ -1,15 +1,17 @@
 import { errorMessage } from "../harness-kit-utils.ts";
 import type { CallUsage, LlmToolCall, LlmToolResult } from "../llm/types/llm.ts";
+import type { RunFailure } from "../run/types/run.ts";
 import type { HarnessEvents, HarnessLogger } from "./types/harness.ts";
 
 /**
- * The event listeners of one harness run, each told every event in the order they were given. A listener that throws
- * ends the run with its error, unless it is marked `isolate`: then a warning names it and it gets no further event.
+ * The event listeners of one harness run, told every event in the order given. One that throws ends the run, unless
+ * it is marked `isolate`: then it is dropped with a warning. A promise that rejects is a throw, seen at the next event.
  */
 export class EventListeners {
   /** Whether a listener takes the model's text piece by piece, which makes the run stream its model calls. */
   public readonly streams: boolean;
-  private readonly live: HarnessEvents[];
+  private live: HarnessEvents[];
+  private late: RunFailure | undefined;
   private readonly names = new Map<HarnessEvents, string>();
   private readonly harness: string;
   private readonly log: HarnessLogger;
@@ -47,22 +49,48 @@ export class EventListeners {
     this.tell("onStep", (listener) => listener.onStep?.(usage));
   }
 
-  private tell(event: string, call: (listener: HarnessEvents) => void): void {
+  private tell(event: string, call: (listener: HarnessEvents) => unknown): void {
+    if (this.late !== undefined) throw this.late.error;
+
     for (const listener of [...this.live]) {
+      if (!this.live.includes(listener)) continue;
+
       try {
-        call(listener);
+        const returned = call(listener);
+
+        if (returned instanceof Promise) returned.catch((error: unknown) => this.failed(listener, event, error, true));
       } catch (error) {
-        if (listener.isolate !== true) throw error;
-
-        this.live.splice(this.live.indexOf(listener), 1);
-
-        this.log.warn("event listener dropped", {
-          harness: this.harness,
-          listener: this.names.get(listener),
-          event,
-          error: errorMessage(error),
-        });
+        this.failed(listener, event, error, false);
       }
+    }
+  }
+
+  private failed(listener: HarnessEvents, event: string, error: unknown, late: boolean): void {
+    if (listener.isolate !== true) {
+      if (!late) throw error;
+
+      this.late ??= { error };
+
+      return;
+    }
+
+    if (!this.live.includes(listener)) return;
+
+    this.live = this.live.filter((other) => other !== listener);
+
+    this.log.warn("event listener dropped", {
+      harness: this.harness,
+      listener: this.names.get(listener),
+      event,
+      error: this.shown(error),
+    });
+  }
+
+  private shown(error: unknown): string {
+    try {
+      return errorMessage(error);
+    } catch {
+      return "an error that cannot be shown as text";
     }
   }
 }

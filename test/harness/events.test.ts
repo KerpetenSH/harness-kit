@@ -112,6 +112,7 @@ describe("several listeners of a run", () => {
       onText: (delta) => seen.push(`${name} text:${delta}`),
       onToolStart: (call) => seen.push(`${name} start:${call.name}`),
       onToolEnd: (call) => seen.push(`${name} end:${call.name}`),
+      onStep: () => seen.push(`${name} step`),
     });
 
     await new ChatTestHarness().runText("demo", {
@@ -130,9 +131,13 @@ describe("several listeners of a run", () => {
       "audit start:read_file",
       "display end:read_file",
       "audit end:read_file",
+      "display step",
+      "audit step",
       "counter step",
       "display text:done",
       "audit text:done",
+      "display step",
+      "audit step",
       "counter step",
     ]);
   });
@@ -199,5 +204,54 @@ describe("several listeners of a run", () => {
     });
 
     await expect(run).rejects.toThrow("the display broke");
+  });
+
+  test("a promise that rejects is a throw: an isolated listener is dropped, another ends the run at the next event", async () => {
+    const mock = mockClient([{ toolCalls: [read("a.ts"), read("b.ts")] }, { text: "done" }]);
+    const captured = capturingLogger();
+    const seen: string[] = [];
+
+    const audit: HarnessEvents = {
+      name: "audit",
+      isolate: true,
+      onToolStart: async (call) => {
+        seen.push(`audit start:${JSON.stringify(call.input)}`);
+
+        throw Object.create(null);
+      },
+    };
+
+    const run = await new ChatTestHarness().runText("demo", {
+      llm: mock.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log: captured.log,
+      events: [audit, audit],
+    });
+
+    expect(run).toMatchObject({ value: "done", toolCalls: 2 });
+    expect(seen).toEqual(['audit start:{"path":"a.ts"}', 'audit start:{"path":"a.ts"}']);
+
+    expect(captured.lines.filter((line) => line.level === "warn").map((line) => line.fields)).toEqual([
+      { harness: "chat", listener: "audit", event: "onToolStart", error: "an error that cannot be shown as text" },
+    ]);
+
+    const again = mockClient([{ toolCalls: [read("a.ts")] }, { text: "done" }]);
+
+    const failing = new ChatTestHarness().runText("demo", {
+      llm: again.client,
+      run: noRun(),
+      limits: limits(),
+      now: () => 0,
+      log,
+      events: {
+        onToolStart: async () => {
+          throw new Error("the display broke later");
+        },
+      },
+    });
+
+    await expect(failing).rejects.toThrow("the display broke later");
   });
 });

@@ -130,6 +130,8 @@ A run tells several listeners when `events` is a list. A listener that throws en
 events: [display, { name: "audit", isolate: true, onToolEnd: (call, result) => audit.write(call, result) }],
 ```
 
+A listener returns nothing; when one returns a promise that rejects, that counts as its throw: an isolated listener is dropped, and another ends the run at the next event.
+
 Skills that ship as `SKILL.md` folders are read with the kit's directory source:
 
 ```ts

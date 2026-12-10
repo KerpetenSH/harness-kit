@@ -101,7 +101,7 @@ export interface HarnessOptions {
 
 /**
  * What a harness run tells its caller while it runs. A listener that throws ends the run with its error; one marked
- * `isolate` is named in a warning of the run's log instead and gets no further event of that run.
+ * `isolate` is named in a warning of the run's log instead and gets no further event. A rejected promise is a throw.
  */
 export interface HarnessEvents {
   /** The name of the listener in that warning; left out, its place in the list. */
