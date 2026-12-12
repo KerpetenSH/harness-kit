@@ -66,6 +66,19 @@ export interface ProcessSettings {
   readonly fixedArgs: readonly string[];
   readonly cwd: string;
   readonly env: ProcessEnv;
+  /**
+   * `true` starts the program in a process group of its own, and a kill reaches every program of that group: the
+   * ones the program started too. Such a program gets no Ctrl+C from the terminal; give its runs a signal.
+   */
+  readonly killGroup?: boolean;
+}
+
+/** How one program is run: its time limit, what it reads from its standard input, and a signal that kills it. */
+export interface ProcessRunOptions {
+  readonly timeoutMs?: number;
+  readonly input?: Uint8Array;
+  /** When it aborts the program is killed; one that has aborted already starts nothing. */
+  readonly signal?: AbortSignal;
 }
 
 export interface ProcessResult {
@@ -81,6 +94,7 @@ export interface ProcessResult {
 export type ProcessOutcome =
   | { readonly kind: "not_started"; readonly error: string; readonly code?: string }
   | { readonly kind: "timed_out"; readonly timeoutMs: number }
+  | { readonly kind: "cancelled" }
   | { readonly kind: "stopped" }
   | { readonly kind: "exited"; readonly exitCode: number; readonly stderr: string };
 

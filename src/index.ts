@@ -4,6 +4,7 @@ export { UsageTally } from "./budget/UsageTally.ts";
 export { Capability, capabilitySpec } from "./capability/Capability.decorator.ts";
 export { CapabilityUses } from "./capability/CapabilityUses.ts";
 export { defineCapability } from "./capability/capability-utils.ts";
+export { ProcessCancelledError } from "./capability/ProcessCancelledError.ts";
 export { ProcessCapability } from "./capability/ProcessCapability.ts";
 export { ProcessTimeoutError } from "./capability/ProcessTimeoutError.ts";
 export * from "./capability/types/capability.ts";

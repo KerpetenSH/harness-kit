@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProcessCapability, ProcessTimeoutError } from "../../src/index.ts";
+import { ProcessCancelledError, ProcessCapability, ProcessTimeoutError } from "../../src/index.ts";
+import { GroupShellProcess } from "./GroupShellProcess.ts";
 import { MissingProgram } from "./MissingProgram.ts";
 import { ShellProcess } from "./ShellProcess.ts";
 
@@ -27,7 +28,35 @@ function running(file: string): boolean {
   }
 }
 
+/** A script that starts a program of its own, writes both process ids to `name`.child and `name`.parent, and waits. */
+function family(name: string): string {
+  return `sleep 30 & echo $! > '${join(folder, `${name}.child`)}'; echo $$ > '${join(folder, `${name}.parent`)}'; wait`;
+}
+
+/** Whether the program of `file` is gone, asked again for up to two seconds: a killed program takes a moment to go. */
+async function gone(file: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (!running(file)) return true;
+
+    await Bun.sleep(50);
+  }
+
+  return false;
+}
+
+function abortSoon(ms = 150): AbortSignal {
+  const controller = new AbortController();
+
+  setTimeout(() => controller.abort(), ms);
+
+  return controller.signal;
+}
+
 afterAll(() => {
+  for (const name of ["alone"]) {
+    if (running(`${name}.child`)) process.kill(Number(readFileSync(join(folder, `${name}.child`), "utf8").trim()));
+  }
+
   rmSync(folder, { recursive: true, force: true });
 });
 
@@ -213,5 +242,76 @@ describe("the input of a program", () => {
       stdout: Buffer.from("end"),
       stderr: "",
     });
+  });
+});
+
+describe("a signal given to a run", () => {
+  test("kills the program when it aborts: stream reports cancelled and collect throws an error that names the command", async () => {
+    const shell = new ShellProcess();
+    const start = Date.now();
+
+    expect(await shell.runWith(sleeper("streamed.pid"), { timeoutMs: 20_000, signal: abortSoon() })).toEqual({
+      kind: "cancelled",
+    });
+
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(running("streamed.pid")).toBe(false);
+
+    const failure = await shell.gatherWith(sleeper("collected.pid"), { signal: abortSoon() }).catch((error) => error);
+
+    expect(failure).toBeInstanceOf(ProcessCancelledError);
+    expect(failure).toMatchObject({ message: "sh was cancelled and killed", command: "sh" });
+    expect(running("collected.pid")).toBe(false);
+  });
+
+  test("starts nothing when it has aborted already", async () => {
+    const shell = new ShellProcess();
+    const aborted = AbortSignal.abort();
+    const mark = join(folder, "never.txt");
+
+    expect(await shell.runWith(`echo x > '${mark}'`, { signal: aborted })).toEqual({ kind: "cancelled" });
+
+    await expect(shell.gatherWith(`echo x > '${mark}'`, { signal: aborted })).rejects.toBeInstanceOf(
+      ProcessCancelledError,
+    );
+
+    expect(existsSync(mark)).toBe(false);
+  });
+
+  test("the options take the input and the time limit too, and a signal that never aborts changes nothing", async () => {
+    const shell = new ShellProcess();
+    const signal = new AbortController().signal;
+    const input = new TextEncoder().encode("from options");
+
+    expect((await shell.gatherWith("cat", { input, signal })).stdout.toString()).toBe("from options");
+
+    expect(await shell.runWith(sleeper("limited.pid"), { timeoutMs: 100, signal })).toEqual({
+      kind: "timed_out",
+      timeoutMs: 100,
+    });
+
+    expect(running("limited.pid")).toBe(false);
+  });
+});
+
+describe("a program in a process group of its own", () => {
+  test("without killGroup a cancel kills the program and leaves the one it started running", async () => {
+    expect(await new ShellProcess().runWith(family("alone"), { signal: abortSoon() })).toEqual({ kind: "cancelled" });
+    expect(running("alone.parent")).toBe(false);
+    expect(running("alone.child")).toBe(true);
+  });
+
+  test("with killGroup a cancel and the time limit kill the programs it started too", async () => {
+    const shell = new GroupShellProcess();
+
+    expect(await shell.runWith(family("group"), { signal: abortSoon() })).toEqual({ kind: "cancelled" });
+    expect(await gone("group.parent")).toBe(true);
+    expect(await gone("group.child")).toBe(true);
+
+    expect(await shell.runWith(family("timed"), { timeoutMs: 150 })).toEqual({ kind: "timed_out", timeoutMs: 150 });
+    expect(await gone("timed.parent")).toBe(true);
+    expect(await gone("timed.child")).toBe(true);
+
+    expect((await shell.gather("echo fine")).stdout.toString()).toBe("fine\n");
   });
 });
