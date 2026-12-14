@@ -68,6 +68,42 @@ describe("McpServer", () => {
     expect((await state(server)).client).toEqual({ name: "harness-kit", version: "0.0.0" });
   });
 
+  test("lists every tool as the server gives it, with its own name, description and input schema, in its order", async () => {
+    const server = await connected();
+
+    expect(server.listed.map((tool) => tool.name)).toEqual([
+      "echo",
+      "sum",
+      "fail",
+      "picture",
+      "slow",
+      "mixed",
+      "mute",
+      "crash",
+      "state",
+      "read.file",
+      "weird",
+      "bare",
+    ]);
+
+    expect(server.listed[0]).toEqual({
+      name: "echo",
+      description: "Says the text back.",
+      inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+    });
+
+    expect(server.listed[11]).toEqual({ name: "bare", inputSchema: { type: "object", properties: {} } });
+    expect(server.listed[11]?.description).toBeUndefined();
+
+    expect(await server.call(server.listed[0]?.name ?? "", { text: "by name" }, new AbortController().signal)).toBe(
+      "you said by name",
+    );
+
+    const paged = await connected("paged");
+
+    expect(paged.listed.map((tool) => tool.name)).toEqual(["echo", "sum", "fail"]);
+  });
+
   test("a program runs the tools through a harness, under the permission group of the run", async () => {
     const server = await connected();
 
@@ -302,6 +338,10 @@ describe("McpServer", () => {
     );
 
     expect(() => new McpServer({ name: "jira", transport }).tools).toThrow(
+      "the MCP server jira is not connected; await connect() first",
+    );
+
+    expect(() => new McpServer({ name: "jira", transport }).listed).toThrow(
       "the MCP server jira is not connected; await connect() first",
     );
   });

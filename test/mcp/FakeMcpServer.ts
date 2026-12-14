@@ -1,6 +1,8 @@
+import { FakeSkillCatalog } from "./FakeSkillCatalog.ts";
+
 /**
- * An MCP server over standard input and output, for tests. `mode` is `plain`, `clash` (two tools the kit gives one
- * name), `paged` (three tools over two pages), `broken` (ends at once with error output) or `silent` (never answers).
+ * An MCP server over standard input and output, for tests. `mode` is `plain`, `clash` (two tools of one kit name),
+ * `paged` (tools over two pages), `broken` (ends at once), `silent` (never answers) or a mode of `FakeSkillCatalog`.
  */
 export class FakeMcpServer {
   private static readonly TEXT = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
@@ -9,10 +11,12 @@ export class FakeMcpServer {
 
   private readonly mode: string;
   private readonly cancelled: unknown[] = [];
+  private readonly skills: FakeSkillCatalog;
   private client: unknown;
 
   public constructor(mode: string) {
     this.mode = mode;
+    this.skills = new FakeSkillCatalog(mode);
   }
 
   public async serve(): Promise<void> {
@@ -45,14 +49,39 @@ export class FakeMcpServer {
 
       this.answer(id, {
         protocolVersion: params.protocolVersion,
-        capabilities: { tools: {} },
+        capabilities: this.capabilities(),
         serverInfo: { name: "fake", version: "1.0.0" },
       });
     } else if (method === "notifications/cancelled") this.cancelled.push(params.requestId);
-    else if (method === "tools/list") this.answer(id, this.page(params.cursor));
+    else if (method === "skills/list") this.listSkills(id, params.cursor);
+    else if (method === "resources/read") this.readResource(id, String(params.uri));
+    else if (method === "tools/list" && this.mode !== "skills-only") this.answer(id, this.page(params.cursor));
     else if (method === "tools/call")
       this.call(id, String(params.name), (params.arguments ?? {}) as Record<string, unknown>);
     else if (id !== undefined) this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+  }
+
+  private capabilities(): unknown {
+    const tools = this.mode === "skills-only" ? {} : { tools: {} };
+
+    if (!this.skills.declared) return tools;
+
+    return { ...tools, resources: {}, extensions: { [FakeSkillCatalog.EXTENSION]: {} } };
+  }
+
+  private listSkills(id: unknown, cursor: unknown): void {
+    const page = this.skills.page(cursor);
+
+    if (this.mode === "skills-slow") setTimeout(() => this.answer(id, page), 1500);
+    else this.answer(id, page);
+  }
+
+  private readResource(id: unknown, uri: string): void {
+    const result = this.skills.read(uri);
+
+    if (result === undefined) {
+      this.write({ jsonrpc: "2.0", id, error: { code: -32002, message: `Resource not found: ${uri}` } });
+    } else this.answer(id, result);
   }
 
   private page(cursor: unknown): unknown {
