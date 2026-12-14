@@ -1,6 +1,7 @@
 import { type Container, StartHookError } from "@asenajs/ioc";
 import { capabilitySpec } from "../capability/Capability.decorator.ts";
 import { CapabilityUses } from "../capability/CapabilityUses.ts";
+import { isDefinedCapability } from "../capability/capability-utils.ts";
 import type { CapabilityUse } from "../capability/types/capability.ts";
 import { registeredName } from "../container/container-utils.ts";
 import { RunGuard } from "../container/RunGuard.ts";
@@ -28,6 +29,9 @@ import type { RegisteredClass, RunClass, RunFailure, RunSetup } from "./types/ru
  * A class the container holds as a singleton, such as a capability without a scope, is no run component: the run
  * takes the container's one instance, the same in every run, and builds nothing for it.
  *
+ * A capability made with `defineCapability` that the container does not hold, as one a tool given to a single harness
+ * run uses, is built from its `create`, once in each run that needs it.
+ *
  * A tool's `@Use` is checked against the grant: a required use whose permission the grant does not give throws
  * `PermissionError` when read, an optional one reads `undefined`, and that capability is never built. A `@Use` of a
  * flow step or of a run component is not checked.
@@ -35,7 +39,8 @@ import type { RegisteredClass, RunClass, RunFailure, RunSetup } from "./types/ru
  * A build that throws fails the run: the run keeps the first such error as its `failure`, and that error ends the
  * run's harness runs and its workflow, wherever the build was asked for.
  *
- * A run with no container holds only what it is given with `give`, as a self-check or a test gives a double.
+ * A run with no container holds only what it is given with `give`, as a self-check or a test gives a double, and the
+ * capabilities made with `defineCapability`.
  *
  * A harness runs only in a run a workflow started in, so the grant was checked against the harness first. A run opened
  * with `test: true` is the exception, for a test or a self-check that runs a harness on its own: there a use the grant
@@ -223,6 +228,18 @@ export class Run {
     return this.values.get(key);
   }
 
+  /**
+   * Whether this run holds an instance of `target` or can build one: it was given or built, its container registers
+   * it, or `defineCapability` made it.
+   */
+  public reaches(target: RunClass): boolean {
+    const { container } = this;
+
+    if (this.builds.has(target) || isDefinedCapability(target)) return true;
+
+    return container !== undefined && registeredName(container, target) !== undefined;
+  }
+
   /** Whether the grant gives the permission of the capability `target`; a class without a permission is given. */
   public gives(target: RunClass): boolean {
     const permission = Run.permission(target);
@@ -306,6 +323,14 @@ export class Run {
 
   private async make(target: RunClass, path: readonly RunClass[]): Promise<object> {
     const { container } = this;
+
+    if (isDefinedCapability(target) && (container === undefined || registeredName(container, target) === undefined)) {
+      const created = RunScope.enter(this, () => new (target as unknown as new () => object)());
+
+      this.instances.set(target, created);
+
+      return created;
+    }
 
     if (container === undefined) {
       throw new Error(`this run was given no ${target.name} and has no container to build one`);
