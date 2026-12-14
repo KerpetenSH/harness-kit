@@ -1,5 +1,12 @@
 # @kerpetensh/harness-kit
 
+## 1.3.0
+
+### Minor Changes
+
+- 03f9cde: An MCP server gives its skills as a skill source: `McpServer.skillSource()` is a `SkillSource` whose origin is the server's name, so a `SkillLibrary` lists and reads the skills a server serves under the MCP Skills extension. The MCP client checks every file against the listing before the library checks it again. A server without the extension lists no skill; a dynamic skill and a skill whose URI is not a `skill://` URI are left out with their reasons. `McpServer.listed` gives the tools as the server lists them, for a program that calls a tool by name.
+- 1529e48: A harness run takes tools for that run alone: `run`, `runText`, `runWithNotes` and `open` take `tools` in their options, for tools a program learns only after it started, such as the tools of an MCP server: `harness.run(request, { ...options, tools: server.tools })`. The model is offered them after the harness's own tools; their names, permissions and capabilities are checked before the first model call. `McpServer.tool(name)` gives one tool by the name the server lists it under. A run builds a capability made with `defineCapability` that the container does not hold from its `create`.
+
 ## 1.2.0
 
 ### Minor Changes
