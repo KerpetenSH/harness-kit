@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { Notebook, PermissionError, PermissionGroupSet, Run, type ToolClass } from "../../src/index.ts";
+import { IocApplication } from "@asenajs/ioc";
+import { Notebook, PermissionError, PermissionGroupSet, Run, RunGuard, type ToolClass } from "../../src/index.ts";
+import { Builds } from "../capability/Builds.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
 import { Unmarked } from "../capability/Unmarked.ts";
-import { capturingLogger, limits, log, mockClient, promptText } from "../harness-kit-utils.ts";
+import { capturingLogger, limits, log, mockClient, promptText, quietLogger } from "../harness-kit-utils.ts";
 import { addInput } from "../schemas/fake-schema.ts";
 import {
   ClashingReadTool,
+  GreetTool,
+  greetingKey,
   RunEchoTool,
   RunMaybeSearchTool,
   RunNoteTool,
@@ -65,7 +69,7 @@ describe("tools for one run", () => {
       {
         toolCalls: [
           { name: "run_echo", input: { text: "b" } },
-          { name: "write_note", input: { key: "one", note: { n: 1 } } },
+          { name: "write_note", input: { key: "one", value: { n: 1 } } },
         ],
       },
       { text: "written" },
@@ -194,6 +198,26 @@ describe("tools for one run", () => {
     );
 
     expect(lonely.calls.length).toBe(0);
+  });
+
+  test("a run with a container builds what its tools use: a registered capability, and a defined one it does not hold", async () => {
+    const app = await IocApplication.create({ components: [RunGuard, SearchCapability], logger: quietLogger() });
+
+    await app.start();
+    Builds.made.length = 0;
+
+    const greeting = new PermissionGroupSet({ greet: ["demo:greet", "repo:search"] });
+    const run = new Run(greeting.grant("greet"), {
+      container: app.container,
+      test: true,
+      values: { [greetingKey.key]: "Hi" },
+    });
+    const mock = mockClient([{ toolCalls: [{ name: "demo_greet", input: { name: "Ada" } }] }, { text: "greeted" }]);
+
+    await new ChatTestHarness().runText("demo", options(mock.client, run, [GreetTool]));
+
+    expect(promptText(mock.calls[1])).toContain('"greeting":"Hi, Ada!","found":["Ada"]');
+    expect(Builds.made.toSorted()).toEqual(["greeter", "search"]);
   });
 
   test("two runs at the same time do not see each other's tools", async () => {

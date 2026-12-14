@@ -13,7 +13,8 @@ import { harnessPermissions } from "./wiring-utils.ts";
 
 /**
  * Checks harnesses, their tools, the capabilities those tools use and the permission groups against each other: once
- * at startup (`check`), and when a workflow starts, the harnesses it reaches against the run's grant (`admit`).
+ * at startup (`check`), and when a workflow starts, the harnesses it reaches against the run's grant (`admit`). The
+ * tools a single harness run is given are not among them: that run checks them when it starts.
  */
 export class HarnessWiring {
   public static check(harnesses: readonly HarnessClass[], groups: DeclaredGroups): void {

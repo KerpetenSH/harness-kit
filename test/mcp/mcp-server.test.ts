@@ -382,6 +382,7 @@ describe("McpServer", () => {
       "fake_echo",
       "fake_read_file",
     ]);
+
     expect(server.tool("sum")).toBe(server.tools[1] as never);
 
     expect(() => server.tool("weird")).toThrow(
@@ -421,9 +422,11 @@ describe("McpServer", () => {
     });
 
     await expect(stopped).rejects.toBeInstanceOf(PermissionError);
+
     await expect(stopped).rejects.toThrow(
       "the harness notes-only cannot run its tool fake_echo: it needs the capability mcp-fake, whose permission mcp:fake",
     );
+
     expect(refused.calls.length).toBe(0);
   });
 });
