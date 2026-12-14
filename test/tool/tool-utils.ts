@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineCapability, defineTool, runKey } from "../../src/index.ts";
 import { Builds } from "../capability/Builds.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
+import { TaggedSearch } from "../capability/TaggedSearch.ts";
 import { bodies } from "../harness-kit-utils.ts";
 
 export const greetingKey = runKey<string>("greeting");
@@ -88,7 +89,7 @@ export const RunMaybeSearchTool = defineTool({
   description: "Searches when it may, for one run only.",
   input: z.strictObject({ pattern: z.string() }),
   optionalUses: { searcher: SearchCapability },
-  execute: (input, { uses }) => ({ matches: uses.searcher?.search(input.pattern) ?? null }),
+  execute: (input, { uses }) => ({ searcher: typeof uses.searcher, matches: uses.searcher?.search(input.pattern) }),
 });
 
 export const RunEchoTool = defineTool({
@@ -114,4 +115,39 @@ export const RunNoteTool = defineTool({
   description: "Takes the name of a notebook tool.",
   input: z.strictObject({}),
   execute: () => null,
+});
+
+export const RunEchoTwinTool = defineTool({
+  name: "run_echo",
+  description: "Another tool named run_echo.",
+  input: z.strictObject({}),
+  execute: () => null,
+});
+
+export const RegisteredTwin = defineCapability({
+  name: "twin",
+  permission: "demo:twin",
+  create: () => ({ which: "registered" }),
+});
+
+export const OtherTwin = defineCapability({
+  name: "twin",
+  permission: "demo:twin",
+  create: () => ({ which: "other" }),
+});
+
+export const RunTwinTool = defineTool({
+  name: "run_twin",
+  description: "Uses a capability whose name the container gave another class.",
+  input: z.strictObject({}),
+  uses: { twin: OtherTwin },
+  execute: (_input, { uses }) => uses.twin.which,
+});
+
+export const RunTaggedSearchTool = defineTool({
+  name: "run_tagged_search",
+  description: "Searches with the capability the container holds.",
+  input: z.strictObject({ pattern: z.string() }),
+  uses: { searcher: TaggedSearch },
+  execute: (input, { uses }) => ({ matches: uses.searcher.search(input.pattern) }),
 });
