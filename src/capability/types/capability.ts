@@ -27,7 +27,10 @@ export interface CapabilityDefinitionParts {
   readonly permission?: string;
 }
 
-/** A capability built once for the program: `create` gives its instance. */
+/**
+ * A capability `create` gives the instance of: once for the program when the container holds it, else once in each run
+ * that needs it.
+ */
 export interface ProgramCapabilityDefinition<T extends object> extends CapabilityDefinitionParts {
   readonly scope?: undefined;
   readonly create: () => T;

@@ -1,9 +1,11 @@
+import { ComponentConstants, getChainedTypedMetadata } from "@asenajs/ioc";
 import type { z } from "zod";
 import { Budget } from "../budget/Budget.ts";
 import { onTheClock } from "../budget/budget-utils.ts";
 import { DeadlineClock } from "../budget/DeadlineClock.ts";
 import type { PartialReason } from "../budget/types/budget.ts";
 import { UsageTally } from "../budget/UsageTally.ts";
+import { capabilitySpec } from "../capability/Capability.decorator.ts";
 import { briefInput, sentChars } from "../harness-kit-utils.ts";
 import type {
   CallUsage,
@@ -16,13 +18,16 @@ import type {
   ToolPhaseHooks,
   ToolPhaseOutcome,
 } from "../llm/types/llm.ts";
+import { UnmarkedClassError } from "../metadata/UnmarkedClassError.ts";
+import { PermissionError } from "../permission/PermissionError.ts";
 import type { Run } from "../run/Run.ts";
 import { RunScope } from "../run/RunScope.ts";
 import type { RunFailure } from "../run/types/run.ts";
 import { InterceptorChain } from "../tool/InterceptorChain.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
 import { Toolbox } from "../tool/Toolbox.ts";
-import type { BoundTool, InterceptedCall, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
+import type { BoundTool, InterceptedCall, ToolClass, ToolOutcome, ToolSpec } from "../tool/types/tool.ts";
+import { usedPermission } from "../wiring/wiring-utils.ts";
 import { AssignmentLog } from "./AssignmentLog.ts";
 import { ContextGauge } from "./ContextGauge.ts";
 import { Conversation } from "./Conversation.ts";
@@ -31,6 +36,7 @@ import { harnessSpec } from "./Harness.decorator.ts";
 import { Notebook } from "./Notebook.ts";
 import { SessionCompactor } from "./SessionCompactor.ts";
 import type {
+  AddedTools,
   Assignment,
   AssignmentRun,
   ConversationOptions,
@@ -433,9 +439,15 @@ export abstract class HarnessBase<
   /** The harness's tools inside one run; with `toolsByGrant`, without those the run's grant hides. */
   public toolbox(run: Run): Toolbox {
     return new Toolbox(
-      this.bound().filter((tool) => !this.hides(tool, run)),
+      this.bound().filter((tool) => !this.hides(tool.spec, run)),
       run,
     );
+  }
+
+  private runToolbox(run: Run, added: readonly BoundTool[]): Toolbox {
+    if (added.length === 0) return this.toolbox(run);
+
+    return new Toolbox([...this.bound().filter((tool) => !this.hides(tool.spec, run)), ...added], run);
   }
 
   private bound(): readonly BoundTool[] {
@@ -444,10 +456,100 @@ export abstract class HarnessBase<
     return this.tools;
   }
 
-  private hides(tool: BoundTool, run: Run): boolean {
+  /**
+   * The tools given to one run, checked before the first model call as the application checks the own tools at its
+   * start: each is a tool, its name is the only one of the run, and the run gives and reaches its capabilities. Only
+   * the offered ones are made; the names of the hidden ones come back beside them.
+   */
+  private added<Note>(tools: readonly ToolClass[], run: Run, notes: Notebook<Note> | undefined): AddedTools {
+    const own = new Set(this.bound().map((tool) => tool.spec.name));
+    const noted = new Set((notes?.tools ?? []).map((tool) => tool.name));
+    const named = new Set<string>();
+    const offered: BoundTool[] = [];
+    const hidden: string[] = [];
+
+    for (const tool of tools) {
+      const spec = this.addedSpec(tool);
+      const { name } = spec;
+      const taken = own.has(name) ? "one of its own tools" : noted.has(name) ? "a notebook tool" : undefined;
+
+      if (taken !== undefined) {
+        throw new Error(`the harness ${this.spec.name} got the tool ${name} for its run, a name ${taken} has`);
+      }
+
+      if (named.has(name)) throw new Error(`the harness ${this.spec.name} got two tools named ${name} for its run`);
+
+      named.add(name);
+      this.addedClass(tool, spec);
+
+      if (this.hides(spec, run)) {
+        hidden.push(name);
+        continue;
+      }
+
+      this.addedUses(spec, run);
+      offered.push({ spec, handler: new tool() });
+    }
+
+    return { offered, hidden };
+  }
+
+  private addedClass(tool: ToolClass, spec: ToolSpec): void {
+    const injected = Object.keys(getChainedTypedMetadata<object>(ComponentConstants.DependencyKey, tool) ?? {});
+
+    if (injected.length > 0) {
+      throw new Error(
+        `the harness ${this.spec.name} got the tool ${spec.name} for its run, which has the injected field ${injected.join(", ")}; a run tool is made with new, so it cannot have injected fields: use uses, or make it with defineTool`,
+      );
+    }
+
+    for (const use of spec.uses) {
+      const checked = usedPermission(spec.name, use);
+
+      if ("problem" in checked) {
+        throw new Error(`the harness ${this.spec.name} cannot run its tool ${spec.name}: ${checked.problem}`);
+      }
+    }
+  }
+
+  private addedSpec(tool: ToolClass): ToolSpec {
+    try {
+      return toolSpec(tool);
+    } catch (error) {
+      if (!(error instanceof UnmarkedClassError)) throw error;
+
+      throw new Error(
+        `the harness ${this.spec.name} got ${typeof tool === "function" ? tool.name : String(tool)} in the tools of its run, which is no tool; mark it with @Tool or make it with defineTool`,
+      );
+    }
+  }
+
+  private addedUses(spec: ToolSpec, run: Run): void {
+    const cannot = `the harness ${this.spec.name} cannot run its tool ${spec.name}`;
+
+    for (const use of spec.uses) {
+      const capability = capabilitySpec(use.capability);
+
+      if (!run.gives(use.capability)) {
+        if (!use.required) continue;
+
+        throw new PermissionError(
+          `${cannot}: it needs the capability ${capability.name}, whose permission ${capability.permission} the permission group ${JSON.stringify(run.grant.group)} does not give`,
+        );
+      }
+
+      if (!run.reaches(use.capability)) {
+        throw new Error(
+          `${cannot}: it uses the capability ${capability.name}, which this run can neither build nor was given; register it in the container or give it to the run`,
+        );
+      }
+    }
+  }
+
+  private hides(spec: ToolSpec, run: Run): boolean {
     if (this.spec.toolsByGrant !== true) return false;
 
-    return tool.spec.uses.some((use) => use.required && !run.gives(use.capability));
+    return spec.uses.some((use) => use.required && !run.gives(use.capability));
   }
 
   private retool(held: HeldSession, toolbox: Toolbox, llm: LlmAdapter): void {
@@ -490,7 +592,8 @@ export abstract class HarnessBase<
 
   /**
    * Opens a conversation: `send` answers one message after the other in one session, each as `runText` answers a
-   * request. A `transcript` in the options goes on from an earlier conversation with this harness.
+   * request. A `transcript` in the options goes on from an earlier conversation with this harness. Its `tools` are
+   * taken once, here, for every turn.
    */
   public open(request: Request, options: ConversationOptions<Options>): Conversation {
     const { transcript } = options;
@@ -501,10 +604,12 @@ export abstract class HarnessBase<
       );
     }
 
+    const tools = [...(options.tools ?? [])];
+
     return new Conversation(
       this.spec.name,
       async (turn, turnOptions) => {
-        const merged = { ...options, ...turnOptions, interceptors: options.interceptors } as unknown as Options;
+        const merged = { ...options, ...turnOptions, interceptors: options.interceptors, tools } as unknown as Options;
         const driven = await this.drive<never>(request, merged, undefined, true, turn);
 
         return { run: driven.run as HarnessRun<string>, held: driven.held };
@@ -574,14 +679,21 @@ export abstract class HarnessBase<
       );
     }
 
-    const toolbox = this.toolbox(run);
-    const hidden = this.bound().filter((tool) => this.hides(tool, run));
+    const added = this.added(options.tools ?? [], run, notes);
+    const toolbox = this.runToolbox(run, added.offered);
+
+    const hidden = [
+      ...this.bound()
+        .filter((tool) => this.hides(tool.spec, run))
+        .map((tool) => tool.spec.name),
+      ...added.hidden,
+    ];
 
     if (hidden.length > 0) {
       log.info("tools hidden", {
         harness: this.spec.name,
         group: run.grant.group,
-        tools: hidden.map((tool) => tool.spec.name).join(", "),
+        tools: hidden.join(", "),
       });
     }
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineCapability, defineTool, runKey } from "../../src/index.ts";
 import { Builds } from "../capability/Builds.ts";
 import { SearchCapability } from "../capability/SearchCapability.ts";
+import { TaggedSearch } from "../capability/TaggedSearch.ts";
 import { bodies } from "../harness-kit-utils.ts";
 
 export const greetingKey = runKey<string>("greeting");
@@ -69,4 +70,84 @@ export const ClashingReadTool = defineTool({
   description: "A plugin tool that takes the name of a core tool.",
   input: z.strictObject({}),
   execute: () => null,
+});
+
+export const RunSearchTool = defineTool({
+  name: "run_search",
+  description: "Searches, for one run only.",
+  input: z.strictObject({ pattern: z.string() }),
+  uses: { searcher: SearchCapability },
+  execute: (input, { uses }) => {
+    bodies.push({ name: "run_search", input });
+
+    return { matches: uses.searcher.search(input.pattern) };
+  },
+});
+
+export const RunMaybeSearchTool = defineTool({
+  name: "run_maybe_search",
+  description: "Searches when it may, for one run only.",
+  input: z.strictObject({ pattern: z.string() }),
+  optionalUses: { searcher: SearchCapability },
+  execute: (input, { uses }) => ({ searcher: typeof uses.searcher, matches: uses.searcher?.search(input.pattern) }),
+});
+
+export const RunEchoTool = defineTool({
+  name: "run_echo",
+  description: "Echoes a text, for one run only.",
+  input: z.strictObject({ text: z.string() }),
+  execute: (input) => {
+    bodies.push({ name: "run_echo", input });
+
+    return `echo ${input.text}`;
+  },
+});
+
+export const RunShoutTool = defineTool({
+  name: "run_shout",
+  description: "Shouts a text, for one run only.",
+  input: z.strictObject({ text: z.string() }),
+  execute: (input) => input.text.toUpperCase(),
+});
+
+export const RunNoteTool = defineTool({
+  name: "write_note",
+  description: "Takes the name of a notebook tool.",
+  input: z.strictObject({}),
+  execute: () => null,
+});
+
+export const RunEchoTwinTool = defineTool({
+  name: "run_echo",
+  description: "Another tool named run_echo.",
+  input: z.strictObject({}),
+  execute: () => null,
+});
+
+export const RegisteredTwin = defineCapability({
+  name: "twin",
+  permission: "demo:twin",
+  create: () => ({ which: "registered" }),
+});
+
+export const OtherTwin = defineCapability({
+  name: "twin",
+  permission: "demo:twin",
+  create: () => ({ which: "other" }),
+});
+
+export const RunTwinTool = defineTool({
+  name: "run_twin",
+  description: "Uses a capability whose name the container gave another class.",
+  input: z.strictObject({}),
+  uses: { twin: OtherTwin },
+  execute: (_input, { uses }) => uses.twin.which,
+});
+
+export const RunTaggedSearchTool = defineTool({
+  name: "run_tagged_search",
+  description: "Searches with the capability the container holds.",
+  input: z.strictObject({ pattern: z.string() }),
+  uses: { searcher: TaggedSearch },
+  execute: (input, { uses }) => ({ matches: uses.searcher.search(input.pattern) }),
 });

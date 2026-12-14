@@ -3,16 +3,18 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { defineCapability } from "../capability/capability-utils.ts";
 import { errorMessage } from "../harness-kit-utils.ts";
+import type { SkillSource } from "../skill/types/skill.ts";
 import { ToolError } from "../tool/ToolError.ts";
 import { defineTool } from "../tool/tool-utils.ts";
 import type { ToolClass, ToolJsonSchema } from "../tool/types/tool.ts";
+import { McpSkillSource } from "./McpSkillSource.ts";
 import { mcpOutput, mcpToolName } from "./mcp-utils.ts";
 import { StartupOutput } from "./StartupOutput.ts";
 import type { ListedMcpTool, McpContentBlock, McpServerOptions, SkippedMcpTool } from "./types/mcp.ts";
 
 /**
- * One MCP server as kit tools. `connect` starts it and reads its tool list; `tools` go into a harness, and each call
- * needs the permission `mcp:<name>`. A call that fails, times out or finds the server gone is a tool error.
+ * One MCP server as kit tools and a skill source. `connect` starts it and reads its tool list. Each tool of `tools`
+ * needs the permission `mcp:<name>`; `call` itself checks no permission, so a caller that uses it directly gates it.
  */
 export class McpServer {
   /** The time a start and a call get when the options give none: 30 seconds. */
@@ -28,6 +30,8 @@ export class McpServer {
   private readonly timeoutMs: number;
   private client: Client | undefined;
   private made: readonly ToolClass[] | undefined;
+  private byName = new Map<string, ToolClass>();
+  private listing: readonly ListedMcpTool[] = [];
   private left: readonly SkippedMcpTool[] = [];
   private running = false;
   private closed = false;
@@ -55,11 +59,39 @@ export class McpServer {
     this.timeoutMs = timeoutMs;
   }
 
-  /** The server's tools as tool classes, for `@Harness({ tools })`; read before `connect` has ended, it throws. */
+  /**
+   * The server's tools as tool classes, for `@Harness({ tools })` or the `tools` of one run; read before `connect`
+   * has ended, it throws. A server whose tools only runs get is closed by its caller with `close`.
+   */
   public get tools(): readonly ToolClass[] {
     if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
 
     return this.made;
+  }
+
+  /** The tools as the server lists them, in its order, for a program that calls a tool by name; read before `connect` has ended, it throws. */
+  public get listed(): readonly ListedMcpTool[] {
+    if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
+
+    return this.listing;
+  }
+
+  /**
+   * The tool class of the tool the server lists as `name`, such as a run's `tools` take; a name the server does not
+   * list or a tool in `skipped` throws. Read before `connect` has ended, it throws.
+   */
+  public tool(name: string): ToolClass {
+    if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
+
+    const made = this.byName.get(name);
+
+    if (made !== undefined) return made;
+
+    const left = this.left.find((skipped) => skipped.tool === name);
+
+    if (left !== undefined) throw new Error(`the MCP server ${this.name} offers no tool ${name}: ${left.reason}`);
+
+    throw new Error(`the MCP server ${this.name} lists no tool ${name}`);
   }
 
   /** The tools the server lists that the kit cannot offer, each with its reason. */
@@ -88,12 +120,14 @@ export class McpServer {
       const listed: ListedMcpTool[] = [];
       let cursor: string | undefined;
 
-      do {
-        const page = await client.listTools(cursor === undefined ? undefined : { cursor }, { timeout: left() });
+      if (client.getServerCapabilities()?.tools !== undefined) {
+        do {
+          const page = await client.listTools(cursor === undefined ? undefined : { cursor }, { timeout: left() });
 
-        listed.push(...page.tools);
-        cursor = page.nextCursor;
-      } while (cursor !== undefined);
+          listed.push(...page.tools);
+          cursor = page.nextCursor;
+        } while (cursor !== undefined);
+      }
 
       if (this.closed) throw new Error("it was closed while it started");
 
@@ -120,7 +154,21 @@ export class McpServer {
     }
   }
 
-  /** Calls the server's tool `tool`; the kit's tools do it. What goes wrong is a `ToolError` the model reads. */
+  /**
+   * The server's skills as a `SkillSource` whose `origin` is the server's name, for a `SkillLibrary`. A server without
+   * the Skills extension lists none. Read before `connect` has ended, it throws.
+   */
+  public skillSource(): SkillSource {
+    const { client } = this;
+
+    if (client === undefined || this.made === undefined) {
+      throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
+    }
+
+    return new McpSkillSource(this.name, client, this.timeoutMs, () => this.running);
+  }
+
+  /** Calls the server's tool `tool` and checks no permission: the kit's tools gate it, a direct caller must. What goes wrong is a `ToolError`. */
   public async call(tool: string, input: unknown, signal: AbortSignal): Promise<unknown> {
     const { client } = this;
 
@@ -196,6 +244,7 @@ export class McpServer {
 
     const names = new Map<string, string>();
     const made: ToolClass[] = [];
+    const byName = new Map<string, ToolClass>();
     const left: SkippedMcpTool[] = [];
 
     for (const tool of listed) {
@@ -211,21 +260,29 @@ export class McpServer {
       names.set(name, tool.name);
 
       try {
-        made.push(
-          defineTool({
-            name,
-            description: tool.description ?? `The tool ${tool.name} of the MCP server ${this.name}.`,
-            inputJsonSchema: tool.inputSchema as ToolJsonSchema,
-            uses: { server },
-            execute: (input, { uses, signal }) => uses.server.call(tool.name, input, signal),
-          }),
-        );
+        const defined = defineTool({
+          name,
+          description: tool.description ?? `The tool ${tool.name} of the MCP server ${this.name}.`,
+          inputJsonSchema: tool.inputSchema as ToolJsonSchema,
+          uses: { server },
+          execute: (input, { uses, signal }) => uses.server.call(tool.name, input, signal),
+        });
+
+        made.push(defined);
+        byName.set(tool.name, defined);
       } catch (error) {
         left.push({ tool: tool.name, reason: errorMessage(error) });
       }
     }
 
     this.made = made;
+    this.byName = byName;
     this.left = left;
+
+    this.listing = listed.map((tool) => ({
+      name: tool.name,
+      ...(tool.description === undefined ? {} : { description: tool.description }),
+      inputSchema: tool.inputSchema,
+    }));
   }
 }

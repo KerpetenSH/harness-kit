@@ -3,6 +3,8 @@ import { RunScope } from "../run/RunScope.ts";
 import { Capability } from "./Capability.decorator.ts";
 import type { CapabilityDefinition } from "./types/capability.ts";
 
+const DEFINED = new WeakSet<object>();
+
 function className(capability: string): string {
   const words = capability.split(/[^A-Za-z0-9]+/).filter(Boolean);
 
@@ -10,8 +12,8 @@ function className(capability: string): string {
 }
 
 /**
- * Defines a capability without a class. The class it gives is a token to list and to take with `@Use` or the `uses` of
- * `defineTool`; a use reads the object `create` returned, which is no instance of that class, so do not extend it.
+ * Defines a capability without a class, as a token for `@Use` or `uses`. A use reads the object `create` returned, no
+ * instance of the class: do not extend it. A run builds one the container does not hold from `create`, once per run.
  */
 export function defineCapability<T extends object>(definition: CapabilityDefinition<T>): new () => T {
   const { name, description, permission, scope } = definition;
@@ -47,6 +49,8 @@ export function defineCapability<T extends object>(definition: CapabilityDefinit
 
   Object.defineProperty(made, "name", { value: className(name) });
 
+  DEFINED.add(made);
+
   Capability({
     name,
     ...(description === undefined ? {} : { description }),
@@ -55,4 +59,9 @@ export function defineCapability<T extends object>(definition: CapabilityDefinit
   })(made);
 
   return made;
+}
+
+/** Whether `target` is a class `defineCapability` gave: one a run can build from its `create` without a container. */
+export function isDefinedCapability(target: object): boolean {
+  return DEFINED.has(target);
 }

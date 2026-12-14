@@ -12,7 +12,7 @@ import type {
   SessionRecord,
 } from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
-import type { ToolClass, ToolInterceptor } from "../../tool/types/tool.ts";
+import type { BoundTool, ToolClass, ToolInterceptor } from "../../tool/types/tool.ts";
 import type { ContextGauge } from "../ContextGauge.ts";
 import type { SessionCompactor } from "../SessionCompactor.ts";
 
@@ -97,6 +97,11 @@ export interface HarnessOptions {
    * `after` changes what the model is sent. Their time counts against the deadlines unless they wait in `offTheClock`.
    */
   readonly interceptors?: readonly ToolInterceptor[];
+  /**
+   * Tools for this run only, or for a whole conversation, offered after the harness's own in this order. Their names
+   * and capabilities are checked when the run starts. `HarnessRegistry` and the flow plan show the own tools only.
+   */
+  readonly tools?: readonly ToolClass[];
 }
 
 /**
@@ -154,6 +159,12 @@ export interface OpenTurn {
   readonly message: string;
   readonly held: HeldSession | undefined;
   readonly record: SessionRecord | undefined;
+}
+
+/** The tools given to one run: those it offers, made for it, and the names of those its grant hides. */
+export interface AddedTools {
+  readonly offered: readonly BoundTool[];
+  readonly hidden: readonly string[];
 }
 
 export interface DrivenRun {

@@ -16,7 +16,8 @@ import type { KitInstances } from "./types/container.ts";
  * harness its tool singletons. A class a tool takes with `@Use`, or a run component takes in turn, that is not
  * registered in the container stops the start. Everything is resolved here, one after another; after the start only a
  * run resolves: its run components, and the singletons they take with `@Use` as the container holds them. After the
- * start it also tells the classes of the container's harnesses.
+ * start it also tells the classes of the container's harnesses. It knows their own tools only: the `tools` a single
+ * harness run is given are checked by that run when it starts.
  */
 @Service("harness-kit:harness-registry")
 export class HarnessRegistry {

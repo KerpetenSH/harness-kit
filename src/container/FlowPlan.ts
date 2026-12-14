@@ -14,7 +14,8 @@ import type { FlowEdge } from "./types/container.ts";
  * What each workflow of a container reaches when it starts, worked out once when the container starts. From the
  * workflow's own flow steps and `@Inject`/`@Use` fields it follows `@Use` and `@Inject`, a harness to its tools and
  * every class to what it takes in turn; it stops at a nested workflow, which reaches its own when it starts. A tool's
- * `@Use` is followed only when the run's grant gives the capability's permission.
+ * `@Use` is followed only when the run's grant gives the capability's permission. A harness's tools are its own: the
+ * `tools` a single harness run is given are not in the plan, and that run checks them when it starts.
  */
 export class FlowPlan {
   private static readonly PLANS = new WeakMap<Container, FlowPlan>();

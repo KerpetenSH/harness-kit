@@ -151,11 +151,59 @@ plugins.tools.push(...jira.tools);
 const groups = core.with({ build: [jira.permission] });
 ```
 
-The tools are named `jira_<tool>` and need the permission `mcp:jira`, so the permission groups, `toolsByGrant` and the interceptors cover them like any tool. A name is cut at 64 characters and every character a tool name cannot hold becomes `_`; two tools that end up with one name stop `connect`. The server's name is a lowercase word of at most 32 characters. `transport` is a program the kit starts, or `{ url, headers }` for a server over HTTP. `timeoutMs` bounds the start as a whole, with every page of the tool list, and each call; a call takes the signal of the tool call, so a cancelled call tells the server. A result that holds data and other content, as an image, is given as `{ structuredContent, content }`. A call that fails, times out or finds the server gone is a tool error the model reads. A server that does not start makes `connect` throw an error that names it, with the end of the server's error output. A tool whose input schema cannot be read is left out and listed in `skipped`. `close()` ends the connection and the server's program, and a closed server does not connect again: build a new one. A program built with `HarnessApplication` closes in `stop()` a server whose tools one of its harnesses lists; close a server that gave no tool yourself, and give one server to one program.
+The tools are named `jira_<tool>` and need the permission `mcp:jira`, so the permission groups, `toolsByGrant` and the interceptors cover them like any tool. A name is cut at 64 characters and every character a tool name cannot hold becomes `_`; two tools that end up with one name stop `connect`. The server's name is a lowercase word of at most 32 characters. `transport` is a program the kit starts, or `{ url, headers }` for a server over HTTP. `timeoutMs` bounds the start as a whole, with every page of the tool list, and each call; a call takes the signal of the tool call, so a cancelled call tells the server. A result that holds data and other content, as an image, is given as `{ structuredContent, content }`. A call that fails, times out or finds the server gone is a tool error the model reads. A server that does not start makes `connect` throw an error that names it, with the end of the server's error output. A tool whose input schema cannot be read is left out and listed in `skipped`. `close()` ends the connection and the server's program, and a closed server does not connect again: build a new one. A program built with `HarnessApplication` closes in `stop()` a server whose tools one of its harnesses lists; close a server whose tools no harness lists yourself, and give one server to one program. `listed` holds the tools as the server lists them, with its own names, descriptions and input schemas, for a program that learns its servers after it started and calls a tool by name with `call(tool, input, signal)`. `call` checks no permission, unlike the tools of `tools`: a program that calls it directly gates the call itself. A server that declares no tools connects with none.
+
+A connected server's skills, under the MCP Skills extension, are a skill source too:
+
+```ts
+const acme = new McpServer({ name: "acme", transport: { url, headers: { Authorization: `Bearer ${token}` } } });
+
+await acme.connect();
+
+const library = new SkillLibrary({ sources: [repo, acme.skillSource()] });
+
+await library.open();
+```
+
+The source's `origin` is the server's name, so a skill of the server has the id `acme:<path>`, its path from the skill's `skill://<path>/SKILL.md` URI. A server that does not declare the extension lists no skill and is no failure. The source lists every page with `skills/list`, each request within `timeoutMs`, and reads a file with `resources/read`; the MCP client checks its size, its digest and, for a `SKILL.md`, its frontmatter against the listing before the library checks them again, and a file that fails is not given. Left out with their reasons are an entry the MCP client refuses, a skill whose resources are dynamic, whose files cannot be checked, and a skill whose URI is not a `skill://` URI; `skills/get` and directory reads are not used. A failure names the server, the skill and the file and holds no header value and no URL of the transport. A read on a closed server says that the server is not running.
 
 The permission model gates what a tool may use; it is not a sandbox. A plugin that runs inside the program, as a module that defines tools, interceptors or listeners, runs with everything the program can do, whatever its tools declare. Load only plugins you trust that way, and run an extension you do not trust as an MCP server, outside the program: there the permission groups and the interceptors stand between it and the model. A server the kit starts is still a program of the same user, and the kit does not sandbox it; run one you do not trust in a container or on another machine and reach it over HTTP.
 
 The doc comments in the source are the reference.
+
+## Tools for one run
+
+A harness lists its tools in `@Harness({ tools })`, and that list is fixed when the application is built. A program that learns some tools only after it started, as from a config file read inside the flow, gives them to one run instead:
+
+```ts
+const acme = new McpServer({ name: "acme", transport: { url, headers } });
+
+await acme.connect();
+
+await reviewer.run(request, { ...options, tools: acme.tools });
+```
+
+`acme.tool("search_docs")` gives one tool by the name the server lists it under, so a run that may use only some of them takes `tools: ["search_docs", "get_page"].map((name) => acme.tool(name))`. A name the server does not list, or a tool it left out in `skipped`, throws. The tools still need the permission `mcp:acme`. No harness lists them, so the application does not close the server: close it yourself.
+
+A program can make its own tool classes at run time too:
+
+```ts
+const tool = defineTool({
+  name: "acme_search_docs",
+  description,
+  inputJsonSchema,
+  uses: { calls: McpCalls },
+  execute: (input, { uses, signal }) => uses.calls.call("acme", "search_docs", input, signal),
+});
+
+await reviewer.run(request, { ...options, tools: [tool] });
+```
+
+`McpCalls` is an ordinary capability of the program, registered in the container; the tool class is registered nowhere. A capability made with `defineCapability` that the container does not hold is built from its `create` in each run that needs it.
+
+`run`, `runText`, `runWithNotes` and `open` take `tools`; a conversation takes them once, at `open`, and keeps them over all its turns. The model is offered the harness's own tools first, then these in their order, for that run only: the next run without them does not offer them, and two runs at the same time do not see each other's. The run checks them before the first model call, as the application checks the own tools at its start, with an error that names the harness and the tool: a class that is no tool, a name an own tool, a notebook tool or another of them has, a capability that is no `@Capability` or declares no permission, a required capability the permission group does not give, a capability the run can neither build nor was given, and one whose name the container gave another class. A run tool is made with `new`, so a class with `@Inject` fields is refused: take capabilities with `uses` or `@Use`, or make the tool with `defineTool`. In a harness with `toolsByGrant` a tool the group does not give is hidden instead, never made, and named in the run's log, as an own tool is; an optional capability the group does not give reads `undefined`.
+
+The list is built once, when the run starts, and does not change during the run. `HarnessRegistry`, the flow plan and the startup checks know the own tools only, and a workflow's `admit` gets no gap of these.
 
 ## An example
 

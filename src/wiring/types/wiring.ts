@@ -2,6 +2,9 @@ export interface DeclaredGroups {
   readonly declared: readonly (readonly [string, readonly string[]])[];
 }
 
+/** The permission of a tool's capability, or what the startup wiring refuses in that use of it. */
+export type UsedPermission = { readonly permission: string } | { readonly problem: string };
+
 /** One `@Use` of a harness's tool, with the permission of its capability. */
 export interface PermissionNeed {
   readonly harness: string;

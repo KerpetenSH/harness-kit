@@ -1,6 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { capabilitySpec, HarnessApplication, PermissionGroupSet, Run, ToolError, toolSpec } from "../../src/index.ts";
+import {
+  capabilitySpec,
+  HarnessApplication,
+  PermissionError,
+  PermissionGroupSet,
+  Run,
+  ToolError,
+  toolSpec,
+} from "../../src/index.ts";
 import { McpServer } from "../../src/mcp/index.ts";
+import { NotesOnlyHarness } from "../harness/NotesOnlyHarness.ts";
 import { limits, log, mockClient, promptText, quietLogger } from "../harness-kit-utils.ts";
 import { McpTestHarness } from "./McpTestHarness.ts";
 import { McpTools } from "./McpTools.ts";
@@ -66,6 +75,58 @@ describe("McpServer", () => {
     ]);
 
     expect((await state(server)).client).toEqual({ name: "harness-kit", version: "0.0.0" });
+  });
+
+  test("lists every tool as the server gives it, with its own name, description and input schema, in its order", async () => {
+    const server = await connected();
+
+    const nothing = { type: "object", properties: {} };
+    const text = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
+
+    const tools = [
+      { name: "echo", description: "Says the text back.", inputSchema: text },
+      {
+        name: "sum",
+        description: "Adds two numbers.",
+        inputSchema: {
+          type: "object",
+          properties: { a: { type: "number" }, b: { type: "number" } },
+          required: ["a", "b"],
+        },
+      },
+      { name: "fail", description: "Always fails.", inputSchema: nothing },
+      { name: "picture", description: "Gives an image.", inputSchema: nothing },
+      {
+        name: "slow",
+        description: "Answers after a while.",
+        inputSchema: { type: "object", properties: { ms: { type: "number" } }, required: ["ms"] },
+      },
+      { name: "mixed", description: "Gives data and an image.", inputSchema: nothing },
+      { name: "mute", description: "Fails without a word.", inputSchema: nothing },
+      { name: "crash", description: "Ends the server without an answer.", inputSchema: nothing },
+      {
+        name: "state",
+        description: "Tells the server's process id, its client and the calls that were cancelled.",
+        inputSchema: nothing,
+      },
+      { name: "read.file", description: "Has a name a model cannot call.", inputSchema: nothing },
+      {
+        name: "weird",
+        description: "Has an input schema that cannot be read.",
+        inputSchema: { type: "object", properties: { where: { $ref: "#/nowhere" } } },
+      },
+      { name: "bare", inputSchema: nothing },
+    ];
+
+    expect(server.listed).toStrictEqual(tools);
+
+    expect(await server.call(server.listed[0]?.name ?? "", { text: "by name" }, new AbortController().signal)).toBe(
+      "you said by name",
+    );
+
+    const paged = await connected("paged");
+
+    expect(paged.listed).toStrictEqual(tools.slice(0, 3));
   });
 
   test("a program runs the tools through a harness, under the permission group of the run", async () => {
@@ -304,5 +365,68 @@ describe("McpServer", () => {
     expect(() => new McpServer({ name: "jira", transport }).tools).toThrow(
       "the MCP server jira is not connected; await connect() first",
     );
+
+    expect(() => new McpServer({ name: "jira", transport }).listed).toThrow(
+      "the MCP server jira is not connected; await connect() first",
+    );
+
+    expect(() => new McpServer({ name: "jira", transport }).tool("search")).toThrow(
+      "the MCP server jira is not connected; await connect() first",
+    );
+  });
+
+  test("picks a tool by the name the server lists it under, and refuses one it does not offer", async () => {
+    const server = await connected();
+
+    expect(["echo", "read.file"].map((name) => toolSpec(server.tool(name)).name)).toEqual([
+      "fake_echo",
+      "fake_read_file",
+    ]);
+
+    expect(server.tool("sum")).toBe(server.tools[1] as never);
+
+    expect(() => server.tool("weird")).toThrow(
+      "the MCP server fake offers no tool weird: tool fake_weird has an input JSON Schema that cannot be read: Reference not found: #/nowhere",
+    );
+
+    expect(() => server.tool("nowhere")).toThrow("the MCP server fake lists no tool nowhere");
+  });
+
+  test("its tools are tools of one run of a harness that lists none, under the server's permission", async () => {
+    const server = await connected();
+    const tools = ["echo", "sum"].map((name) => server.tool(name));
+    const mock = mockClient([{ toolCalls: [{ name: "fake_echo", input: { text: "run" } }] }, { text: "done" }]);
+
+    const answered = await new NotesOnlyHarness().runText("demo", {
+      llm: mock.client,
+      run: new Run(groups.grant("ext"), { test: true }),
+      limits: limits(),
+      now: () => 0,
+      log,
+      tools,
+    });
+
+    expect(answered).toMatchObject({ value: "done", toolCalls: 1 });
+    expect(mock.calls[0]?.tools?.map((tool) => tool.name)).toEqual(["fake_echo", "fake_sum"]);
+    expect(promptText(mock.calls[1])).toContain("you said run");
+
+    const refused = mockClient([{ text: "never" }]);
+
+    const stopped = new NotesOnlyHarness().runText("demo", {
+      llm: refused.client,
+      run: new Run(groups.grant("core"), { test: true }),
+      limits: limits(),
+      now: () => 0,
+      log,
+      tools,
+    });
+
+    await expect(stopped).rejects.toBeInstanceOf(PermissionError);
+
+    await expect(stopped).rejects.toThrow(
+      "the harness notes-only cannot run its tool fake_echo: it needs the capability mcp-fake, whose permission mcp:fake",
+    );
+
+    expect(refused.calls.length).toBe(0);
   });
 });
