@@ -72,7 +72,9 @@ export class FakeMcpServer {
   private listSkills(id: unknown, cursor: unknown): void {
     const page = this.skills.page(cursor);
 
-    if (this.mode === "skills-slow") setTimeout(() => this.answer(id, page), 1500);
+    if (page === undefined) {
+      this.write({ jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown cursor: ${String(cursor)}` } });
+    } else if (this.mode === "skills-slow") setTimeout(() => this.answer(id, page), 1500);
     else this.answer(id, page);
   }
 

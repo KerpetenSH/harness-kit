@@ -71,29 +71,45 @@ describe("McpServer", () => {
   test("lists every tool as the server gives it, with its own name, description and input schema, in its order", async () => {
     const server = await connected();
 
-    expect(server.listed.map((tool) => tool.name)).toEqual([
-      "echo",
-      "sum",
-      "fail",
-      "picture",
-      "slow",
-      "mixed",
-      "mute",
-      "crash",
-      "state",
-      "read.file",
-      "weird",
-      "bare",
-    ]);
+    const nothing = { type: "object", properties: {} };
+    const text = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
 
-    expect(server.listed[0]).toEqual({
-      name: "echo",
-      description: "Says the text back.",
-      inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-    });
+    const tools = [
+      { name: "echo", description: "Says the text back.", inputSchema: text },
+      {
+        name: "sum",
+        description: "Adds two numbers.",
+        inputSchema: {
+          type: "object",
+          properties: { a: { type: "number" }, b: { type: "number" } },
+          required: ["a", "b"],
+        },
+      },
+      { name: "fail", description: "Always fails.", inputSchema: nothing },
+      { name: "picture", description: "Gives an image.", inputSchema: nothing },
+      {
+        name: "slow",
+        description: "Answers after a while.",
+        inputSchema: { type: "object", properties: { ms: { type: "number" } }, required: ["ms"] },
+      },
+      { name: "mixed", description: "Gives data and an image.", inputSchema: nothing },
+      { name: "mute", description: "Fails without a word.", inputSchema: nothing },
+      { name: "crash", description: "Ends the server without an answer.", inputSchema: nothing },
+      {
+        name: "state",
+        description: "Tells the server's process id, its client and the calls that were cancelled.",
+        inputSchema: nothing,
+      },
+      { name: "read.file", description: "Has a name a model cannot call.", inputSchema: nothing },
+      {
+        name: "weird",
+        description: "Has an input schema that cannot be read.",
+        inputSchema: { type: "object", properties: { where: { $ref: "#/nowhere" } } },
+      },
+      { name: "bare", inputSchema: nothing },
+    ];
 
-    expect(server.listed[11]).toEqual({ name: "bare", inputSchema: { type: "object", properties: {} } });
-    expect(server.listed[11]?.description).toBeUndefined();
+    expect(server.listed).toStrictEqual(tools);
 
     expect(await server.call(server.listed[0]?.name ?? "", { text: "by name" }, new AbortController().signal)).toBe(
       "you said by name",
@@ -101,7 +117,7 @@ describe("McpServer", () => {
 
     const paged = await connected("paged");
 
-    expect(paged.listed.map((tool) => tool.name)).toEqual(["echo", "sum", "fail"]);
+    expect(paged.listed).toStrictEqual(tools.slice(0, 3));
   });
 
   test("a program runs the tools through a harness, under the permission group of the run", async () => {

@@ -21,15 +21,15 @@ export class FakeSkillCatalog {
     return this.mode.startsWith("skills");
   }
 
-  /** One page of `skills/list`. */
+  /** One page of `skills/list`, or `undefined` for a cursor the server never gave. */
   public page(cursor: unknown): unknown {
     const cache = { ttlMs: 0, cacheScope: "private" };
 
-    if (this.mode !== "skills-paged") return { skills: this.entries, ...cache };
+    if (this.mode !== "skills-paged") return cursor === undefined ? { skills: this.entries, ...cache } : undefined;
 
-    return cursor === undefined
-      ? { skills: this.entries.slice(0, 1), nextCursor: "rest", ...cache }
-      : { skills: this.entries.slice(1), ...cache };
+    if (cursor === undefined) return { skills: this.entries.slice(0, 1), nextCursor: "rest", ...cache };
+
+    return cursor === "rest" ? { skills: this.entries.slice(1), ...cache } : undefined;
   }
 
   /** The result of `resources/read` for `uri`, or `undefined` when the server has no such file. */
@@ -38,7 +38,9 @@ export class FakeSkillCatalog {
 
     if (text === undefined) return undefined;
 
-    return { contents: [{ uri, mimeType: "text/markdown", text }] };
+    const given = uri === "skill://hollow/SKILL.md" ? "skill://elsewhere/SKILL.md" : uri;
+
+    return { contents: [{ uri: given, mimeType: "text/markdown", text }] };
   }
 
   private fill(): void {
@@ -55,6 +57,16 @@ export class FakeSkillCatalog {
 
       this.add("skill://broken", "other", "Has the name of another folder.");
       this.add("file:///skills/local", "local", "Lives under another scheme.");
+      this.add("https://user:pass-marker-6e4c@host/signed", "signed", "Has user info in its URI.");
+
+      const signed = "https://host/x/SKILL.md?sig=sig-marker-5b2e";
+      const text = this.manifest("x", "Has a signed URI.");
+
+      this.entries.push({
+        uri: signed,
+        frontmatter: { name: "x", description: "Has a signed URI." },
+        resources: [{ uri: signed, ...this.measure(text) }],
+      });
 
       return;
     }
@@ -69,9 +81,11 @@ export class FakeSkillCatalog {
         "Listed description.",
         {},
         {
-          served: this.manifest("renamed", "Changed description."),
+          served: this.manifest("renamed", "Changed description secret-marker-3d9f."),
         },
       );
+
+      this.add("skill://hollow", "hollow", "Answers a read with another file.");
 
       return;
     }

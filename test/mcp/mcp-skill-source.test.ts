@@ -87,7 +87,7 @@ describe("McpSkillSource", () => {
     ]);
   });
 
-  test("a dynamic skill, a refused entry and a skill of another scheme are left out with their reasons", async () => {
+  test("a dynamic skill, refused entries and skills of another scheme are left out with their reasons, URIs cut", async () => {
     const skills = await library(await connected("skills-odd"));
 
     expect(skills.entries.map((entry) => entry.id)).toEqual(["fake:git-workflow"]);
@@ -96,7 +96,12 @@ describe("McpSkillSource", () => {
       {
         origin: "fake",
         path: "broken",
-        reason: 'the MCP client refused the entry: frontmatter name "other" must match the last path segment "broken"',
+        reason: "the MCP client refused the entry, as it does not follow the MCP Skills extension",
+      },
+      {
+        origin: "fake",
+        path: "https://host/x/SKILL.md",
+        reason: "the MCP client refused the entry, as it does not follow the MCP Skills extension",
       },
       {
         origin: "fake",
@@ -108,7 +113,17 @@ describe("McpSkillSource", () => {
         path: "file:///skills/local/SKILL.md",
         reason: "its URI file:///skills/local/SKILL.md is not a skill:// URI that ends in /SKILL.md",
       },
+      {
+        origin: "fake",
+        path: "https://host/signed/SKILL.md",
+        reason: "its URI https://host/signed/SKILL.md is not a skill:// URI that ends in /SKILL.md",
+      },
     ]);
+
+    const shown = JSON.stringify(skills.skipped);
+
+    expect(shown).not.toContain("sig-marker-5b2e");
+    expect(shown).not.toContain("pass-marker-6e4c");
   });
 
   test("a file whose size, digest or frontmatter differs from the listing is not given", async () => {
@@ -117,6 +132,7 @@ describe("McpSkillSource", () => {
     expect(skills.entries.map((entry) => entry.id)).toEqual([
       "fake:digested",
       "fake:git-workflow",
+      "fake:hollow",
       "fake:renamed",
       "fake:sized",
     ]);
@@ -135,8 +151,16 @@ describe("McpSkillSource", () => {
       "the MCP server fake could not give the file extra.md of the skill digested: its digest differs from the listing",
     );
 
-    expect((await failure(skills.read("fake:renamed"))).message).toEndWith(
-      'the MCP server fake could not give the file SKILL.md of the skill renamed: its frontmatter differs from the listing (description: the entry has "Listed description.", SKILL.md has "Changed description.")',
+    const renamed = (await failure(skills.read("fake:renamed"))).message;
+
+    expect(renamed).toEndWith(
+      "the MCP server fake could not give the file SKILL.md of the skill renamed: its frontmatter differs from the listing",
+    );
+
+    expect(renamed).not.toContain("secret-marker-3d9f");
+
+    expect((await failure(skills.read("fake:hollow"))).message).toEndWith(
+      "the MCP server fake could not give the file SKILL.md of the skill hollow: the answer of the server is not valid",
     );
   });
 
@@ -266,9 +290,18 @@ describe("McpSkillSource", () => {
     }
   });
 
-  test("a skill source is given only after connect", () => {
+  test("a skill source is given only after connect has ended", async () => {
     expect(() => new McpServer({ name: "jira", transport: { command: "true" } }).skillSource()).toThrow(
       "the MCP server jira is not connected; await connect() first",
     );
+
+    const pending = fakeServer("silent", 1000);
+    const connecting = pending.connect();
+
+    await Bun.sleep(200);
+
+    expect(() => pending.skillSource()).toThrow("the MCP server fake is not connected; await connect() first");
+
+    await expect(connecting).rejects.toThrow("the MCP server fake did not start: ");
   });
 });
