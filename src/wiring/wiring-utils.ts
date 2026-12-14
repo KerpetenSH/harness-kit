@@ -1,8 +1,10 @@
 import { capabilitySpec } from "../capability/Capability.decorator.ts";
+import type { CapabilityUse } from "../capability/types/capability.ts";
 import { harnessSpec } from "../harness/Harness.decorator.ts";
 import type { HarnessClass } from "../harness/types/harness.ts";
 import { UnmarkedClassError } from "../metadata/UnmarkedClassError.ts";
 import { toolSpec } from "../tool/Tool.decorator.ts";
+import type { UsedPermission } from "./types/wiring.ts";
 
 /**
  * The effective permissions of `harness`: its explicit `permissions` list when declared, or the unique permissions
@@ -34,4 +36,25 @@ export function harnessPermissions(harness: HarnessClass): readonly string[] {
   }
 
   return [...derived].sort();
+}
+
+/** The permission of the capability `tool` uses with `use`, or the problem when it is no `@Capability` or declares none. */
+export function usedPermission(tool: string, use: CapabilityUse): UsedPermission {
+  let permission: string | undefined;
+  let name: string;
+
+  try {
+    ({ permission, name } = capabilitySpec(use.capability));
+  } catch (error) {
+    if (!(error instanceof UnmarkedClassError)) throw error;
+
+    return {
+      problem: `tool ${tool} uses ${use.capability.name} in its field ${use.field}, which is not marked with @Capability`,
+    };
+  }
+
+  if (permission === undefined)
+    return { problem: `tool ${tool} uses the capability ${name}, which declares no permission` };
+
+  return { permission };
 }

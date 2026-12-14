@@ -12,7 +12,7 @@ import type {
   SessionRecord,
 } from "../../llm/types/llm.ts";
 import type { Run } from "../../run/Run.ts";
-import type { ToolClass, ToolInterceptor } from "../../tool/types/tool.ts";
+import type { BoundTool, ToolClass, ToolInterceptor } from "../../tool/types/tool.ts";
 import type { ContextGauge } from "../ContextGauge.ts";
 import type { SessionCompactor } from "../SessionCompactor.ts";
 
@@ -159,6 +159,12 @@ export interface OpenTurn {
   readonly message: string;
   readonly held: HeldSession | undefined;
   readonly record: SessionRecord | undefined;
+}
+
+/** The tools given to one run: those it offers, made for it, and the names of those its grant hides. */
+export interface AddedTools {
+  readonly offered: readonly BoundTool[];
+  readonly hidden: readonly string[];
 }
 
 export interface DrivenRun {

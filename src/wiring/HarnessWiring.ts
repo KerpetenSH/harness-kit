@@ -9,7 +9,7 @@ import { toolSpec } from "../tool/Tool.decorator.ts";
 import type { ToolClass } from "../tool/types/tool.ts";
 import type { DeclaredGroups, OptionalGap, PermissionNeed } from "./types/wiring.ts";
 import { WiringError } from "./WiringError.ts";
-import { harnessPermissions } from "./wiring-utils.ts";
+import { harnessPermissions, usedPermission } from "./wiring-utils.ts";
 
 /**
  * Checks harnesses, their tools, the capabilities those tools use and the permission groups against each other: once
@@ -183,26 +183,20 @@ export class HarnessWiring {
       names.set(marked.name, first ?? tool);
 
       for (const use of marked.uses) {
-        const capability = HarnessWiring.find(() => capabilitySpec(use.capability));
+        const checked = usedPermission(marked.name, use);
 
-        if (capability === undefined) {
-          capabilities.push(
-            `tool ${marked.name} uses ${use.capability.name} in its field ${use.field}, which is not marked with @Capability`,
-          );
-
+        if ("problem" in checked) {
+          capabilities.push(checked.problem);
           continue;
         }
 
-        if (capability.permission === undefined) {
-          capabilities.push(`tool ${marked.name} uses the capability ${capability.name}, which declares no permission`);
-          continue;
-        }
+        const { permission } = checked;
 
-        used.add(capability.permission);
+        used.add(permission);
 
-        if (spec.permissions !== undefined && !spec.permissions.includes(capability.permission))
+        if (spec.permissions !== undefined && !spec.permissions.includes(permission))
           missing.push(
-            `harness ${spec.name} does not list the permission ${capability.permission}, which its tool ${marked.name} needs`,
+            `harness ${spec.name} does not list the permission ${permission}, which its tool ${marked.name} needs`,
           );
       }
     }
