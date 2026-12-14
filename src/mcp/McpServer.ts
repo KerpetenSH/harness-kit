@@ -3,6 +3,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { defineCapability } from "../capability/capability-utils.ts";
 import { errorMessage } from "../harness-kit-utils.ts";
+import type { SkillSource } from "../skill/types/skill.ts";
 import { ToolError } from "../tool/ToolError.ts";
 import { defineTool } from "../tool/tool-utils.ts";
 import type { ToolClass, ToolJsonSchema } from "../tool/types/tool.ts";
@@ -12,8 +13,8 @@ import { StartupOutput } from "./StartupOutput.ts";
 import type { ListedMcpTool, McpContentBlock, McpServerOptions, SkippedMcpTool } from "./types/mcp.ts";
 
 /**
- * One MCP server as kit tools and a skill source. `connect` starts it and reads its tool list; `tools` go into a
- * harness, and each call needs the permission `mcp:<name>`. A call that fails, times out or finds the server gone is a tool error.
+ * One MCP server as kit tools and a skill source. `connect` starts it and reads its tool list. Each tool of `tools`
+ * needs the permission `mcp:<name>`; `call` itself checks no permission, so a caller that uses it directly gates it.
  */
 export class McpServer {
   /** The time a start and a call get when the options give none: 30 seconds. */
@@ -135,7 +136,7 @@ export class McpServer {
    * The server's skills as a `SkillSource` whose `origin` is the server's name, for a `SkillLibrary`. A server without
    * the Skills extension lists none. Read before `connect` has ended, it throws.
    */
-  public skillSource(): McpSkillSource {
+  public skillSource(): SkillSource {
     const { client } = this;
 
     if (client === undefined || this.made === undefined) {
@@ -145,7 +146,7 @@ export class McpServer {
     return new McpSkillSource(this.name, client, this.timeoutMs, () => this.running);
   }
 
-  /** Calls the server's tool `tool`; the kit's tools do it. What goes wrong is a `ToolError` the model reads. */
+  /** Calls the server's tool `tool` and checks no permission: the kit's tools gate it, a direct caller must. What goes wrong is a `ToolError`. */
   public async call(tool: string, input: unknown, signal: AbortSignal): Promise<unknown> {
     const { client } = this;
 

@@ -8,7 +8,7 @@ import type {
   SkillSource,
   SkippedSkill,
 } from "../skill/types/skill.ts";
-import { mcpSkillFile, mcpSkillPath } from "./mcp-utils.ts";
+import { mcpShownUri, mcpSkillFile, mcpSkillPath } from "./mcp-utils.ts";
 
 /**
  * The skills an MCP server serves under the Skills extension, as a `SkillSource` whose `origin` is the server's name.
@@ -51,8 +51,8 @@ export class McpSkillSource implements SkillSource {
 
     const skipped: SkippedSkill[] = listing.invalid.map((entry) =>
       this.skip(
-        (entry.uri === undefined ? undefined : mcpSkillPath(entry.uri)) ?? entry.uri ?? `the entry ${entry.index}`,
-        `the MCP client refused the entry: ${entry.reason}`,
+        entry.uri === undefined ? `the entry ${entry.index}` : (mcpSkillPath(entry.uri) ?? mcpShownUri(entry.uri)),
+        "the MCP client refused the entry, as it does not follow the MCP Skills extension",
       ),
     );
 
@@ -93,7 +93,9 @@ export class McpSkillSource implements SkillSource {
     const path = mcpSkillPath(entry.uri);
 
     if (path === undefined) {
-      return this.skip(entry.uri, `its URI ${entry.uri} is not a skill:// URI that ends in /SKILL.md`);
+      const shown = mcpShownUri(entry.uri);
+
+      return this.skip(shown, `its URI ${shown} is not a skill:// URI that ends in /SKILL.md`);
     }
 
     if (entry.resources === "dynamic") {
@@ -108,7 +110,9 @@ export class McpSkillSource implements SkillSource {
     for (const resource of entry.resources) {
       const file = mcpSkillFile(entry.uri, resource.uri);
 
-      if (file === undefined) return this.skip(path, `its file ${resource.uri} is not below the folder of the skill`);
+      if (file === undefined) {
+        return this.skip(path, `its file ${mcpShownUri(resource.uri)} is not below the folder of the skill`);
+      }
 
       files.push({ path: file, size: resource.size, digest: resource.digest });
       uris.set(`${path}\n${file}`, resource.uri);
@@ -140,7 +144,7 @@ export class McpSkillSource implements SkillSource {
       return "the server is not running";
     }
 
-    if (error.code === SdkErrorCode.InvalidResult) return `the answer of the server is not valid: ${error.message}`;
+    if (error.code === SdkErrorCode.InvalidResult) return "the answer of the server is not valid";
 
     return `the MCP client stopped with the error ${error.code}`;
   }
@@ -152,8 +156,6 @@ export class McpSkillSource implements SkillSource {
 
     if (error.reason === "unlisted") return "it is not a file of the listing";
 
-    return error.differences.length === 0
-      ? "its frontmatter cannot be read"
-      : `its frontmatter differs from the listing (${error.differences.join("; ")})`;
+    return "its frontmatter differs from the listing";
   }
 }

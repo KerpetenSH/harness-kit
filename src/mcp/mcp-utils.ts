@@ -31,12 +31,28 @@ export function mcpSkillFile(manifest: string, uri: string): string | undefined 
   return mcpDecodedPath(href.slice(root.length));
 }
 
+/** `uri` as a message may show it: without user info, query and fragment, which can hold a secret. */
+export function mcpShownUri(uri: string): string {
+  if (!URL.canParse(uri)) return "a URI that cannot be read";
+
+  const url = new URL(uri);
+
+  url.username = "";
+  url.password = "";
+  url.search = "";
+  url.hash = "";
+
+  return url.href;
+}
+
 function mcpHref(uri: string): string | undefined {
   if (!URL.canParse(uri)) return undefined;
 
   const url = new URL(uri);
 
-  return url.search === "" && url.hash === "" ? url.href : undefined;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return undefined;
+
+  return url.href;
 }
 
 function mcpDecodedPath(path: string): string | undefined {
