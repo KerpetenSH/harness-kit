@@ -235,9 +235,15 @@ export class Run {
   public reaches(target: RunClass): boolean {
     const { container } = this;
 
-    if (this.builds.has(target) || isDefinedCapability(target)) return true;
+    if (this.builds.has(target)) return true;
 
-    return container !== undefined && registeredName(container, target) !== undefined;
+    if (container !== undefined && registeredName(container, target) !== undefined) {
+      this.builtClass(target);
+
+      return true;
+    }
+
+    return isDefinedCapability(target);
   }
 
   /** Whether the grant gives the permission of the capability `target`; a class without a permission is given. */
@@ -286,7 +292,17 @@ export class Run {
 
     const entry = container.services[name];
 
-    return entry === undefined || Array.isArray(entry) ? asked : entry.Class;
+    if (entry === undefined || Array.isArray(entry)) return asked;
+
+    const built: RunClass = entry.Class;
+
+    if (built !== asked && !(built.prototype instanceof asked) && !(asked.prototype instanceof built)) {
+      throw new Error(
+        `two capabilities are named ${name}: the container registered one ${built.name} under it, and ${asked.name} is another class`,
+      );
+    }
+
+    return built;
   }
 
   private async need(waiter: RunClass, asked: RunClass, path: readonly RunClass[]): Promise<void> {
