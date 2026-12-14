@@ -207,11 +207,13 @@ describe("tools for one run", () => {
     Builds.made.length = 0;
 
     const greeting = new PermissionGroupSet({ greet: ["demo:greet", "repo:search"] });
+
     const run = new Run(greeting.grant("greet"), {
       container: app.container,
       test: true,
       values: { [greetingKey.key]: "Hi" },
     });
+
     const mock = mockClient([{ toolCalls: [{ name: "demo_greet", input: { name: "Ada" } }] }, { text: "greeted" }]);
 
     await new ChatTestHarness().runText("demo", options(mock.client, run, [GreetTool]));
