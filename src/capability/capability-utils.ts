@@ -12,8 +12,8 @@ function className(capability: string): string {
 }
 
 /**
- * Defines a capability without a class. The class it gives is a token to list and to take with `@Use` or the `uses` of
- * `defineTool`; a use reads the object `create` returned, which is no instance of that class, so do not extend it.
+ * Defines a capability without a class, as a token for `@Use` or `uses`. A use reads the object `create` returned, no
+ * instance of the class: do not extend it. A run builds one the container does not hold from `create`, once per run.
  */
 export function defineCapability<T extends object>(definition: CapabilityDefinition<T>): new () => T {
   const { name, description, permission, scope } = definition;
