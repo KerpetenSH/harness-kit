@@ -70,3 +70,48 @@ export const ClashingReadTool = defineTool({
   input: z.strictObject({}),
   execute: () => null,
 });
+
+export const RunSearchTool = defineTool({
+  name: "run_search",
+  description: "Searches, for one run only.",
+  input: z.strictObject({ pattern: z.string() }),
+  uses: { searcher: SearchCapability },
+  execute: (input, { uses }) => {
+    bodies.push({ name: "run_search", input });
+
+    return { matches: uses.searcher.search(input.pattern) };
+  },
+});
+
+export const RunMaybeSearchTool = defineTool({
+  name: "run_maybe_search",
+  description: "Searches when it may, for one run only.",
+  input: z.strictObject({ pattern: z.string() }),
+  optionalUses: { searcher: SearchCapability },
+  execute: (input, { uses }) => ({ matches: uses.searcher?.search(input.pattern) ?? null }),
+});
+
+export const RunEchoTool = defineTool({
+  name: "run_echo",
+  description: "Echoes a text, for one run only.",
+  input: z.strictObject({ text: z.string() }),
+  execute: (input) => {
+    bodies.push({ name: "run_echo", input });
+
+    return `echo ${input.text}`;
+  },
+});
+
+export const RunShoutTool = defineTool({
+  name: "run_shout",
+  description: "Shouts a text, for one run only.",
+  input: z.strictObject({ text: z.string() }),
+  execute: (input) => input.text.toUpperCase(),
+});
+
+export const RunNoteTool = defineTool({
+  name: "write_note",
+  description: "Takes the name of a notebook tool.",
+  input: z.strictObject({}),
+  execute: () => null,
+});
