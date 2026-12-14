@@ -30,6 +30,7 @@ export class McpServer {
   private readonly timeoutMs: number;
   private client: Client | undefined;
   private made: readonly ToolClass[] | undefined;
+  private byName = new Map<string, ToolClass>();
   private listing: readonly ListedMcpTool[] = [];
   private left: readonly SkippedMcpTool[] = [];
   private running = false;
@@ -58,7 +59,10 @@ export class McpServer {
     this.timeoutMs = timeoutMs;
   }
 
-  /** The server's tools as tool classes, for `@Harness({ tools })`; read before `connect` has ended, it throws. */
+  /**
+   * The server's tools as tool classes, for `@Harness({ tools })` or the `tools` of one run; read before `connect`
+   * has ended, it throws. A server whose tools only runs get is closed by its caller with `close`.
+   */
   public get tools(): readonly ToolClass[] {
     if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
 
@@ -70,6 +74,24 @@ export class McpServer {
     if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
 
     return this.listing;
+  }
+
+  /**
+   * The tool class of the tool the server lists as `name`, such as a run's `tools` take; a name the server does not
+   * list or a tool in `skipped` throws. Read before `connect` has ended, it throws.
+   */
+  public tool(name: string): ToolClass {
+    if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
+
+    const made = this.byName.get(name);
+
+    if (made !== undefined) return made;
+
+    const left = this.left.find((skipped) => skipped.tool === name);
+
+    if (left !== undefined) throw new Error(`the MCP server ${this.name} offers no tool ${name}: ${left.reason}`);
+
+    throw new Error(`the MCP server ${this.name} lists no tool ${name}`);
   }
 
   /** The tools the server lists that the kit cannot offer, each with its reason. */
@@ -222,6 +244,7 @@ export class McpServer {
 
     const names = new Map<string, string>();
     const made: ToolClass[] = [];
+    const byName = new Map<string, ToolClass>();
     const left: SkippedMcpTool[] = [];
 
     for (const tool of listed) {
@@ -237,21 +260,23 @@ export class McpServer {
       names.set(name, tool.name);
 
       try {
-        made.push(
-          defineTool({
-            name,
-            description: tool.description ?? `The tool ${tool.name} of the MCP server ${this.name}.`,
-            inputJsonSchema: tool.inputSchema as ToolJsonSchema,
-            uses: { server },
-            execute: (input, { uses, signal }) => uses.server.call(tool.name, input, signal),
-          }),
-        );
+        const defined = defineTool({
+          name,
+          description: tool.description ?? `The tool ${tool.name} of the MCP server ${this.name}.`,
+          inputJsonSchema: tool.inputSchema as ToolJsonSchema,
+          uses: { server },
+          execute: (input, { uses, signal }) => uses.server.call(tool.name, input, signal),
+        });
+
+        made.push(defined);
+        byName.set(tool.name, defined);
       } catch (error) {
         left.push({ tool: tool.name, reason: errorMessage(error) });
       }
     }
 
     this.made = made;
+    this.byName = byName;
     this.left = left;
 
     this.listing = listed.map((tool) => ({
