@@ -11,3 +11,52 @@ export function mcpOutput(content: readonly McpContentBlock[]): unknown {
 
   return texts.every((text) => text !== undefined) ? texts.join("\n") : content;
 }
+
+/** The path of a skill from the URI of its `SKILL.md`, `skill://<path>/SKILL.md`, its parts decoded; else `undefined`. */
+export function mcpSkillPath(uri: string): string | undefined {
+  const href = mcpHref(uri);
+
+  if (href === undefined || !href.startsWith("skill://") || !href.endsWith("/SKILL.md")) return undefined;
+
+  return mcpDecodedPath(href.slice("skill://".length, -"/SKILL.md".length));
+}
+
+/** The path of the file `uri` from the folder of the skill whose `SKILL.md` is `manifest`, its parts decoded; else `undefined`. */
+export function mcpSkillFile(manifest: string, uri: string): string | undefined {
+  const root = mcpHref(manifest)?.slice(0, -"SKILL.md".length);
+  const href = mcpHref(uri);
+
+  if (root === undefined || href === undefined || !href.startsWith(root)) return undefined;
+
+  return mcpDecodedPath(href.slice(root.length));
+}
+
+function mcpHref(uri: string): string | undefined {
+  if (!URL.canParse(uri)) return undefined;
+
+  const url = new URL(uri);
+
+  return url.search === "" && url.hash === "" ? url.href : undefined;
+}
+
+function mcpDecodedPath(path: string): string | undefined {
+  const parts: string[] = [];
+
+  for (const part of path.split("/")) {
+    let decoded: string;
+
+    try {
+      decoded = decodeURIComponent(part);
+    } catch {
+      return undefined;
+    }
+
+    if (decoded === "" || decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\0")) {
+      return undefined;
+    }
+
+    parts.push(decoded);
+  }
+
+  return parts.join("/");
+}

@@ -6,13 +6,14 @@ import { errorMessage } from "../harness-kit-utils.ts";
 import { ToolError } from "../tool/ToolError.ts";
 import { defineTool } from "../tool/tool-utils.ts";
 import type { ToolClass, ToolJsonSchema } from "../tool/types/tool.ts";
+import { McpSkillSource } from "./McpSkillSource.ts";
 import { mcpOutput, mcpToolName } from "./mcp-utils.ts";
 import { StartupOutput } from "./StartupOutput.ts";
 import type { ListedMcpTool, McpContentBlock, McpServerOptions, SkippedMcpTool } from "./types/mcp.ts";
 
 /**
- * One MCP server as kit tools. `connect` starts it and reads its tool list; `tools` go into a harness, and each call
- * needs the permission `mcp:<name>`. A call that fails, times out or finds the server gone is a tool error.
+ * One MCP server as kit tools and a skill source. `connect` starts it and reads its tool list; `tools` go into a
+ * harness, and each call needs the permission `mcp:<name>`. A call that fails, times out or finds the server gone is a tool error.
  */
 export class McpServer {
   /** The time a start and a call get when the options give none: 30 seconds. */
@@ -28,6 +29,7 @@ export class McpServer {
   private readonly timeoutMs: number;
   private client: Client | undefined;
   private made: readonly ToolClass[] | undefined;
+  private listing: readonly ListedMcpTool[] = [];
   private left: readonly SkippedMcpTool[] = [];
   private running = false;
   private closed = false;
@@ -62,6 +64,13 @@ export class McpServer {
     return this.made;
   }
 
+  /** The tools as the server lists them, in its order, for a program that calls a tool by name; read before `connect` has ended, it throws. */
+  public get listed(): readonly ListedMcpTool[] {
+    if (this.made === undefined) throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
+
+    return this.listing;
+  }
+
   /** The tools the server lists that the kit cannot offer, each with its reason. */
   public get skipped(): readonly SkippedMcpTool[] {
     return this.left;
@@ -88,12 +97,14 @@ export class McpServer {
       const listed: ListedMcpTool[] = [];
       let cursor: string | undefined;
 
-      do {
-        const page = await client.listTools(cursor === undefined ? undefined : { cursor }, { timeout: left() });
+      if (client.getServerCapabilities()?.tools !== undefined) {
+        do {
+          const page = await client.listTools(cursor === undefined ? undefined : { cursor }, { timeout: left() });
 
-        listed.push(...page.tools);
-        cursor = page.nextCursor;
-      } while (cursor !== undefined);
+          listed.push(...page.tools);
+          cursor = page.nextCursor;
+        } while (cursor !== undefined);
+      }
 
       if (this.closed) throw new Error("it was closed while it started");
 
@@ -118,6 +129,20 @@ export class McpServer {
         `the MCP server ${this.name} did not start: ${errorMessage(error)}${tail === "" ? "" : `\n${tail}`}`,
       );
     }
+  }
+
+  /**
+   * The server's skills as a `SkillSource` whose `origin` is the server's name, for a `SkillLibrary`. A server without
+   * the Skills extension lists none. Read before `connect` has ended, it throws.
+   */
+  public skillSource(): McpSkillSource {
+    const { client } = this;
+
+    if (client === undefined || this.made === undefined) {
+      throw new Error(`the MCP server ${this.name} is not connected; await connect() first`);
+    }
+
+    return new McpSkillSource(this.name, client, this.timeoutMs, () => this.running);
   }
 
   /** Calls the server's tool `tool`; the kit's tools do it. What goes wrong is a `ToolError` the model reads. */
@@ -227,5 +252,11 @@ export class McpServer {
 
     this.made = made;
     this.left = left;
+
+    this.listing = listed.map((tool) => ({
+      name: tool.name,
+      ...(tool.description === undefined ? {} : { description: tool.description }),
+      inputSchema: tool.inputSchema,
+    }));
   }
 }
