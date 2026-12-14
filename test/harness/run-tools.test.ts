@@ -223,19 +223,16 @@ describe("tools for one run", () => {
   });
 
   test("a tool that toolsByGrant hides is never made, and one it offers is made once", async () => {
+    const plan = given("plan");
+    const build = given("build");
+
     Builds.made.length = 0;
 
-    await new ByGrantHarness().runText(
-      "demo",
-      options(mockClient([{ text: "a" }]).client, given("plan"), [CountedRunTool]),
-    );
+    await new ByGrantHarness().runText("demo", options(mockClient([{ text: "a" }]).client, plan, [CountedRunTool]));
 
     expect(Builds.made).toEqual([]);
 
-    await new ByGrantHarness().runText(
-      "demo",
-      options(mockClient([{ text: "b" }]).client, given("build"), [CountedRunTool]),
-    );
+    await new ByGrantHarness().runText("demo", options(mockClient([{ text: "b" }]).client, build, [CountedRunTool]));
 
     expect(Builds.made).toEqual(["counted_search"]);
   });
