@@ -106,6 +106,24 @@ export class AiSdkSession implements LlmSession {
     return cache === undefined ? {} : { providerOptions: cache };
   }
 
+  private withCache(message: ModelMessage, cache: CacheMarker): ModelMessage {
+    const existing = message.providerOptions;
+
+    if (existing === undefined) return { ...message, providerOptions: cache } as ModelMessage;
+
+    const merged: Record<string, Record<string, JSONValue | undefined>> = {};
+
+    for (const [provider, options] of Object.entries(existing)) {
+      if (options !== undefined) merged[provider] = { ...options };
+    }
+
+    for (const [provider, options] of Object.entries(cache)) {
+      merged[provider] = { ...merged[provider], ...options };
+    }
+
+    return { ...message, providerOptions: merged } as ModelMessage;
+  }
+
   private static usageOf(usage: LanguageModelUsage | undefined): CallUsage {
     return {
       inputTokens: usage?.inputTokens,
@@ -291,11 +309,7 @@ export class AiSdkSession implements LlmSession {
         continue;
       }
 
-      out.push(
-        cache !== undefined && markedIndices.has(index)
-          ? ({ ...message, ...AiSdkSession.marker(cache) } as ModelMessage)
-          : message,
-      );
+      out.push(cache !== undefined && markedIndices.has(index) ? this.withCache(message, cache) : message);
 
       index++;
     }

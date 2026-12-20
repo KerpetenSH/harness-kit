@@ -4,6 +4,7 @@ import {
   type OpenAILanguageModelResponsesOptions,
 } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
+import { ChatReasoning } from "./ChatReasoning.ts";
 import { ProviderAdapter } from "./ProviderAdapter.ts";
 import { cachesAtBreakpoints } from "./provider-utils.ts";
 import type { CacheMarker, Effort, EffortOptions, ModelSettings, SessionIdentity } from "./types/provider.ts";
@@ -63,9 +64,16 @@ export class OpenAiAdapter extends ProviderAdapter {
   }
 
   protected override create(settings: ModelSettings, baseURL: string): Exclude<LanguageModel, string> {
-    const openai = createOpenAI({ apiKey: settings.apiKey, baseURL });
+    if (this.ownEndpoint(settings)) {
+      const openai = createOpenAI({ apiKey: settings.apiKey, baseURL });
 
-    return this.ownEndpoint(settings) ? openai(settings.model) : openai.chat(settings.model);
+      return openai(settings.model);
+    }
+
+    const reasoning = new ChatReasoning();
+    const openai = createOpenAI({ apiKey: settings.apiKey, baseURL, fetch: reasoning.fetch as typeof fetch });
+
+    return reasoning.wrap(openai.chat(settings.model));
   }
 
   private atBreakpoints(settings: ModelSettings): boolean {
