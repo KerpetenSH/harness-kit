@@ -203,6 +203,50 @@ describe("openrouter cache marks", () => {
 
     expect(sent.map((request) => marks(request.body))).toEqual([0, 0, 0]);
   });
+
+  test("placing a cache mark on an assistant message keeps its existing openrouter provider options", async () => {
+    requests.length = 0;
+
+    const client = AiSdkAdapter.fromSettings(
+      { provider: "openrouter", model: "test/model", apiKey: "test-key", zdr: false, maxRetries: 0 },
+      new OpenRouterAdapter(url()),
+    );
+
+    const started = client.start({
+      ...INPUT,
+      record: {
+        kind: "ai-sdk",
+        state: {
+          messages: [
+            { role: "user", content: "user text" },
+            {
+              role: "assistant",
+              content: [{ type: "text", text: "prior answer" }],
+              providerOptions: {
+                openrouter: {
+                  reasoning_details: [{ type: "reasoning.text", text: "kept thought", signature: "sig-1" }],
+                },
+              },
+            },
+          ],
+          stableEnd: 0,
+        },
+      },
+    });
+
+    const outcome = await started.runTools(hooks([]), new AbortController().signal);
+
+    expect(outcome.ok).toBe(true);
+    expect(requests.length).toBeGreaterThanOrEqual(1);
+
+    const assistant = messages(requests[0]?.body ?? {}).find((message) => message.role === "assistant");
+
+    expect(assistant?.reasoning_details).toEqual([
+      { type: "reasoning.text", text: "kept thought", signature: "sig-1" },
+    ]);
+
+    expect(marks(assistant)).toBe(1);
+  });
 });
 
 describe("openrouter usage", () => {
