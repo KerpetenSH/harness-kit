@@ -1,5 +1,11 @@
 # @kerpetensh/harness-kit
 
+## 1.3.1
+
+### Patch Changes
+
+- c5d7148: Preserve `reasoning_content` across Chat Completions turns on OpenAI-compatible `base_url` endpoints (both JSON and SSE streaming) and merge cache markers with existing message `providerOptions` instead of overwriting them.
+
 ## 1.3.0
 
 ### Minor Changes
