@@ -106,7 +106,7 @@ export class AiSdkSession implements LlmSession {
     return cache === undefined ? {} : { providerOptions: cache };
   }
 
-  private static withCache(message: ModelMessage, cache: CacheMarker): ModelMessage {
+  private withCache(message: ModelMessage, cache: CacheMarker): ModelMessage {
     const existing = message.providerOptions;
 
     if (existing === undefined) return { ...message, providerOptions: cache } as ModelMessage;
@@ -309,7 +309,7 @@ export class AiSdkSession implements LlmSession {
         continue;
       }
 
-      out.push(cache !== undefined && markedIndices.has(index) ? AiSdkSession.withCache(message, cache) : message);
+      out.push(cache !== undefined && markedIndices.has(index) ? this.withCache(message, cache) : message);
 
       index++;
     }

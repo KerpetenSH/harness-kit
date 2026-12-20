@@ -1,6 +1,8 @@
 export interface ReasoningExchange {
   readonly outbound: ReadonlyMap<number, string>;
+  readonly streaming: boolean;
   inbound: string;
+  inboundPresent: boolean;
 }
 
 export interface ChatRequestMessage {
@@ -28,3 +30,13 @@ export interface ChatResponseBody {
 export interface TypedStreamPart {
   readonly type: string;
 }
+
+export interface ChatReasoningMarker {
+  readonly present?: unknown;
+}
+
+export interface ChatReasoningOptions {
+  readonly openaiChatReasoning?: ChatReasoningMarker;
+}
+
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

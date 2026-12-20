@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type LanguageModel, type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import type {
+  ChatReasoningOptions,
   ChatRequestBody,
   ChatRequestMessage,
   ChatResponseBody,
+  FetchLike,
   ReasoningExchange,
   TypedStreamPart,
 } from "./types/openai.ts";
@@ -15,17 +17,25 @@ import type { CallPrompt } from "./types/openrouter.ts";
  */
 export class ChatReasoning {
   private static readonly STREAM_ID = "reasoning-0";
-  private static readonly EVENT_STREAM = "text/event-stream";
+  private static readonly DATA_FIELD = "data";
   private static readonly DATA_PREFIX = "data:";
+  private static readonly DONE_SENTINEL = "[DONE]";
+  private static readonly PROVENANCE = { openaiChatReasoning: { present: true } };
 
   private readonly context = new AsyncLocalStorage<ReasoningExchange>();
+  private readonly baseFetch: FetchLike | undefined;
+
+  public constructor(baseFetch?: FetchLike) {
+    this.baseFetch = baseFetch;
+  }
 
   public readonly fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const active = this.context.getStore();
     const requestInit = active === undefined ? init : this.withOutboundReasoning(init, active.outbound);
-    const response = await globalThis.fetch(input, requestInit);
+    const transport = this.baseFetch ?? globalThis.fetch;
+    const response = await transport(input, requestInit);
 
-    if (active === undefined || !response.ok || response.body === null || !this.isEventStream(response)) {
+    if (active === undefined || !active.streaming || !response.ok || response.body === null) {
       return response;
     }
 
@@ -40,7 +50,13 @@ export class ChatReasoning {
     const middleware: LanguageModelMiddleware = {
       specificationVersion: "v3",
       wrapGenerate: async ({ doGenerate, params }) => {
-        const exchange: ReasoningExchange = { outbound: this.outboundReasoning(params.prompt), inbound: "" };
+        const exchange: ReasoningExchange = {
+          outbound: this.outboundReasoning(params.prompt),
+          streaming: false,
+          inbound: "",
+          inboundPresent: false,
+        };
+
         const result = await this.context.run(exchange, doGenerate);
 
         if (result.content.some((part) => part.type === "reasoning")) return result;
@@ -49,10 +65,22 @@ export class ChatReasoning {
 
         if (reasoning === undefined) return result;
 
-        return { ...result, content: [{ type: "reasoning", text: reasoning }, ...result.content] };
+        return {
+          ...result,
+          content: [
+            { type: "reasoning", text: reasoning, providerMetadata: ChatReasoning.PROVENANCE },
+            ...result.content,
+          ],
+        };
       },
       wrapStream: async ({ doStream, params }) => {
-        const exchange: ReasoningExchange = { outbound: this.outboundReasoning(params.prompt), inbound: "" };
+        const exchange: ReasoningExchange = {
+          outbound: this.outboundReasoning(params.prompt),
+          streaming: true,
+          inbound: "",
+          inboundPresent: false,
+        };
+
         const result = await this.context.run(exchange, doStream);
 
         return { ...result, stream: this.injectStreamReasoning(result.stream, exchange) };
@@ -69,18 +97,28 @@ export class ChatReasoning {
     for (const message of prompt) {
       if (message.role !== "assistant") continue;
 
+      let present = false;
       let reasoning = "";
 
       for (const part of message.content) {
-        if (part.type === "reasoning") reasoning += part.text;
+        if (part.type === "reasoning" && this.hasProvenance(part.providerOptions)) {
+          present = true;
+          reasoning += part.text;
+        }
       }
 
-      if (reasoning !== "") map.set(assistantIndex, reasoning);
+      if (present) map.set(assistantIndex, reasoning);
 
       assistantIndex++;
     }
 
     return map;
+  }
+
+  private hasProvenance(options: unknown): boolean {
+    if (typeof options !== "object" || options === null) return false;
+
+    return (options as ChatReasoningOptions).openaiChatReasoning?.present === true;
   }
 
   private withOutboundReasoning(
@@ -89,13 +127,7 @@ export class ChatReasoning {
   ): RequestInit | undefined {
     if (outbound.size === 0 || typeof init?.body !== "string") return init;
 
-    let parsed: ChatRequestBody;
-
-    try {
-      parsed = JSON.parse(init.body) as ChatRequestBody;
-    } catch {
-      return init;
-    }
+    const parsed = JSON.parse(init.body) as ChatRequestBody;
 
     if (!Array.isArray(parsed.messages)) return init;
 
@@ -127,56 +159,95 @@ export class ChatReasoning {
 
     const reasoning = (body as ChatResponseBody).choices?.[0]?.message?.reasoning_content;
 
-    return typeof reasoning === "string" && reasoning !== "" ? reasoning : undefined;
-  }
-
-  private isEventStream(response: Response): boolean {
-    return response.headers.get("content-type")?.toLowerCase().includes(ChatReasoning.EVENT_STREAM) ?? false;
+    return typeof reasoning === "string" ? reasoning : undefined;
   }
 
   private tapEventStream(body: ReadableStream<Uint8Array>, exchange: ReasoningExchange): ReadableStream<Uint8Array> {
     const decoder = new TextDecoder();
+    const dataLines: string[] = [];
     let buffer = "";
 
-    const consumeLine = (raw: string): void => {
-      const line = raw.trim();
+    const dispatch = (): void => {
+      if (dataLines.length === 0) return;
 
-      if (!line.startsWith(ChatReasoning.DATA_PREFIX)) return;
+      const payload = dataLines.join("\n");
 
-      const payload = line.slice(ChatReasoning.DATA_PREFIX.length).trim();
+      dataLines.length = 0;
 
-      if (payload === "" || payload === "[DONE]") return;
+      const trimmed = payload.trim();
 
-      try {
-        const chunk = JSON.parse(payload) as ChatResponseBody;
-        const delta = chunk.choices?.[0]?.delta?.reasoning_content;
+      if (trimmed === "" || trimmed === ChatReasoning.DONE_SENTINEL) return;
 
-        if (typeof delta === "string" && delta !== "") exchange.inbound += delta;
-      } catch {
-        return;
+      const parsed = JSON.parse(payload) as unknown;
+
+      if (typeof parsed !== "object" || parsed === null) return;
+
+      const delta = (parsed as ChatResponseBody).choices?.[0]?.delta?.reasoning_content;
+
+      if (typeof delta === "string") {
+        exchange.inboundPresent = true;
+        exchange.inbound += delta;
       }
     };
 
-    const drainLines = (text: string): void => {
+    const consumeLine = (line: string): void => {
+      if (line === "") {
+        dispatch();
+
+        return;
+      }
+
+      if (line.startsWith(":")) return;
+
+      if (line === ChatReasoning.DATA_FIELD) {
+        dataLines.push("");
+
+        return;
+      }
+
+      if (!line.startsWith(ChatReasoning.DATA_PREFIX)) return;
+
+      const rest = line.slice(ChatReasoning.DATA_PREFIX.length);
+
+      dataLines.push(rest.startsWith(" ") ? rest.slice(1) : rest);
+    };
+
+    const drainLines = (text: string, final: boolean): void => {
       buffer += text;
 
-      const lines = buffer.split(/\r?\n/);
+      let start = 0;
 
-      buffer = lines.pop() ?? "";
+      while (start < buffer.length) {
+        let end = start;
 
-      for (const line of lines) consumeLine(line);
+        while (end < buffer.length && buffer[end] !== "\n" && buffer[end] !== "\r") end++;
+
+        if (end === buffer.length) break;
+
+        if (buffer[end] === "\r" && end + 1 === buffer.length && !final) break;
+
+        consumeLine(buffer.slice(start, end));
+
+        start = buffer[end] === "\r" && buffer[end + 1] === "\n" ? end + 2 : end + 1;
+      }
+
+      buffer = buffer.slice(start);
+
+      if (final && buffer !== "") {
+        consumeLine(buffer);
+        buffer = "";
+      }
     };
 
     return body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
-          drainLines(decoder.decode(chunk, { stream: true }));
+          drainLines(decoder.decode(chunk, { stream: true }), false);
           controller.enqueue(chunk);
         },
         flush() {
-          drainLines(decoder.decode());
-
-          if (buffer !== "") consumeLine(buffer);
+          drainLines(decoder.decode(), true);
+          dispatch();
         },
       }),
     );
@@ -193,16 +264,26 @@ export class ChatReasoning {
         transform(part, controller) {
           if (part.type === "reasoning-start" || part.type === "reasoning-delta") sawReasoning = true;
 
-          if (part.type === "finish" && !sawReasoning && exchange.inbound !== "") {
-            controller.enqueue({ type: "reasoning-start", id: ChatReasoning.STREAM_ID } as unknown as T);
-
+          if (part.type === "finish" && !sawReasoning && exchange.inboundPresent) {
             controller.enqueue({
-              type: "reasoning-delta",
+              type: "reasoning-start",
               id: ChatReasoning.STREAM_ID,
-              delta: exchange.inbound,
+              providerMetadata: ChatReasoning.PROVENANCE,
             } as unknown as T);
 
-            controller.enqueue({ type: "reasoning-end", id: ChatReasoning.STREAM_ID } as unknown as T);
+            if (exchange.inbound !== "") {
+              controller.enqueue({
+                type: "reasoning-delta",
+                id: ChatReasoning.STREAM_ID,
+                delta: exchange.inbound,
+              } as unknown as T);
+            }
+
+            controller.enqueue({
+              type: "reasoning-end",
+              id: ChatReasoning.STREAM_ID,
+              providerMetadata: ChatReasoning.PROVENANCE,
+            } as unknown as T);
           }
 
           controller.enqueue(part);

@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
 import { AiSdkAdapter, OpenAiAdapter } from "../../src/ai-sdk/index.ts";
-import type { ToolPhaseHooks } from "../../src/index.ts";
+import { ChatReasoning } from "../../src/ai-sdk/provider/ChatReasoning.ts";
+import type { FetchLike } from "../../src/ai-sdk/provider/types/openai.ts";
+import type { SessionRecord, ToolPhaseHooks } from "../../src/index.ts";
 import type { SeenRequest } from "./types/openai.ts";
 
 const OUTPUT = z.strictObject({ n: z.int() });
@@ -73,18 +76,28 @@ function chatJson(message: Record<string, unknown>, finishReason: string): Respo
   });
 }
 
-function sseResponse(chunks: readonly Uint8Array[]): Response {
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(chunk);
+function pulledStream(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  let index = 0;
 
-      controller.close();
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const next = chunks[index++];
+
+      if (next === undefined) {
+        controller.close();
+
+        return;
+      }
+
+      controller.enqueue(next);
     },
   });
+}
 
-  return new Response(stream, {
+function sseResponse(chunks: readonly Uint8Array[], contentType = "text/event-stream; charset=utf-8"): Response {
+  return new Response(pulledStream(chunks), {
     status: 200,
-    headers: { "content-type": "text/event-stream; charset=utf-8" },
+    headers: contentType === "" ? {} : { "content-type": contentType },
   });
 }
 
@@ -96,9 +109,13 @@ function assistantMessages(body: Record<string, unknown>): Record<string, unknow
   return (body.messages as Record<string, unknown>[]).filter((message) => message.role === "assistant");
 }
 
-function hooks(onText?: (delta: string) => void): ToolPhaseHooks {
+function hooks(onText?: (delta: string) => void, onRunTool?: () => Promise<void>): ToolPhaseHooks {
   return {
-    runTool: async (call) => ({ id: call.id, name: call.name, output: "file text", isError: false }),
+    runTool: async (call) => {
+      if (onRunTool !== undefined) await onRunTool();
+
+      return { id: call.id, name: call.name, output: "file text", isError: false };
+    },
     shouldStop: () => false,
     onUsage: () => {},
     onRefusedCall: () => {},
@@ -135,13 +152,21 @@ describe("openai-compatible chat reasoning preservation", () => {
     expect(final).toMatchObject({ ok: true, value: { n: 42 } });
     expect(seen).toHaveLength(3);
 
-    expect(assistantMessages(seen[1]?.body ?? {}).map((message) => message.reasoning_content)).toEqual([
-      "first step reasoning",
-    ]);
+    expect(
+      assistantMessages(seen[1]?.body ?? {}).map((message) => ({
+        content: message.content ?? null,
+        reasoning_content: message.reasoning_content,
+      })),
+    ).toEqual([{ content: null, reasoning_content: "first step reasoning" }]);
 
-    expect(assistantMessages(seen[2]?.body ?? {}).map((message) => message.reasoning_content)).toEqual([
-      "first step reasoning",
-      "second step reasoning",
+    expect(
+      assistantMessages(seen[2]?.body ?? {}).map((message) => ({
+        content: message.content ?? null,
+        reasoning_content: message.reasoning_content,
+      })),
+    ).toEqual([
+      { content: null, reasoning_content: "first step reasoning" },
+      { content: "Done", reasoning_content: "second step reasoning" },
     ]);
 
     const recorded = session.record?.();
@@ -154,31 +179,43 @@ describe("openai-compatible chat reasoning preservation", () => {
     expect(reply).toMatchObject({ ok: true, text: "resumed ok" });
     expect(seen).toHaveLength(4);
 
-    expect(assistantMessages(seen[3]?.body ?? {}).map((message) => message.reasoning_content)).toEqual([
-      "first step reasoning",
-      "second step reasoning",
+    expect(
+      assistantMessages(seen[3]?.body ?? {}).map((message) => ({
+        content: message.content ?? null,
+        reasoning_content: message.reasoning_content,
+      })),
+    ).toEqual([
+      { content: null, reasoning_content: "first step reasoning" },
+      { content: "Done", reasoning_content: "second step reasoning" },
     ]);
   });
 
-  test("streaming: accumulates chunked SSE delta.reasoning_content without emitting it to onText and resends it next step", async () => {
+  test("streaming: deterministic split UTF-8, multiline SSE data events, CRLF/CR endings, and non-SSE content-type", async () => {
     const encoder = new TextEncoder();
+    const recordedBodies: Record<string, unknown>[] = [];
 
-    const step1 = [
-      sseLine({
-        id: "c1",
-        object: "chat.completion.chunk",
-        created: 1,
-        model: "glm-5.4",
-        choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "think ü" }, finish_reason: null }],
-      }),
-      sseLine({
+    const firstEvent = JSON.stringify({
+      id: "c1",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "glm-5.4",
+      choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "think ü" }, finish_reason: null }],
+    });
+
+    const splitJsonAt = firstEvent.indexOf('"delta"');
+
+    const step1Prefix = `data: ${firstEvent.slice(0, splitJsonAt)}\r\ndata: ${firstEvent.slice(splitJsonAt)}\r\n\r\n`;
+
+    const step1Rest = [
+      `: keep-alive comment\r`,
+      `data: ${JSON.stringify({
         id: "c1",
         object: "chat.completion.chunk",
         created: 1,
         model: "glm-5.4",
         choices: [{ index: 0, delta: { reasoning_content: " more" }, finish_reason: null }],
-      }),
-      sseLine({
+      })}\r\r`,
+      `data: ${JSON.stringify({
         id: "c1",
         object: "chat.completion.chunk",
         created: 1,
@@ -200,20 +237,28 @@ describe("openai-compatible chat reasoning preservation", () => {
             finish_reason: null,
           },
         ],
-      }),
-      sseLine({
+      })}\n\n`,
+      `data: ${JSON.stringify({
         id: "c1",
         object: "chat.completion.chunk",
         created: 1,
         model: "glm-5.4",
         choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
         usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
-      }),
+      })}\n\n`,
       "data: [DONE]",
     ].join("");
 
-    const fullBytes = encoder.encode(step1);
-    const splitAt = fullBytes.indexOf(0xc3) + 1;
+    const prefixBytes = encoder.encode(step1Prefix);
+    const crSplitAt = prefixBytes.indexOf(0x0d) + 1;
+    const utf8SplitAt = prefixBytes.indexOf(0xc3) + 1;
+
+    const step1Chunks = [
+      prefixBytes.slice(0, crSplitAt),
+      prefixBytes.slice(crSplitAt, utf8SplitAt),
+      prefixBytes.slice(utf8SplitAt),
+      encoder.encode(step1Rest),
+    ];
 
     const step2 = [
       sseLine({
@@ -238,18 +283,33 @@ describe("openai-compatible chat reasoning preservation", () => {
 
     let call = 0;
 
-    handler = () => {
+    const fakeFetch: FetchLike = async (_input, init) => {
+      recordedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
       call++;
 
-      if (call === 1) return sseResponse([fullBytes.slice(0, splitAt), fullBytes.slice(splitAt)]);
+      if (call === 1) return sseResponse(step1Chunks, "text/plain");
 
-      return sseResponse([encoder.encode(step2)]);
+      return sseResponse([encoder.encode(step2)], "");
     };
 
-    const deltas: string[] = [];
-    const session = client().start(INPUT);
+    const reasoning = new ChatReasoning(fakeFetch);
 
-    const outcome = await session.runTools(
+    const openai = createOpenAI({
+      apiKey: "test-key",
+      baseURL: "http://fake.local/v1",
+      fetch: reasoning.fetch as typeof fetch,
+    });
+
+    const adapter = new AiSdkAdapter({
+      provider: "openai",
+      modelId: "glm-5.4",
+      model: reasoning.wrap(openai.chat("glm-5.4")),
+      maxRetries: 0,
+    });
+
+    const deltas: string[] = [];
+
+    const outcome = await adapter.start(INPUT).runTools(
       hooks((delta) => {
         deltas.push(delta);
       }),
@@ -258,22 +318,159 @@ describe("openai-compatible chat reasoning preservation", () => {
 
     expect(outcome).toEqual({ ok: true, steps: 2, text: "All good" });
     expect(deltas.join("")).toBe("checkingAll good");
-    expect(seen).toHaveLength(2);
+    expect(recordedBodies).toHaveLength(2);
 
-    expect(assistantMessages(seen[1]?.body ?? {}).map((message) => message.reasoning_content)).toEqual([
-      "think ü more",
-    ]);
+    expect(
+      assistantMessages(recordedBodies[1] ?? {}).map((message) => ({
+        content: message.content ?? null,
+        reasoning_content: message.reasoning_content,
+      })),
+    ).toEqual([{ content: "checking", reasoning_content: "think ü more" }]);
   });
 
-  test("parallel sessions sharing one adapter keep each session's reasoning_content isolated", async () => {
+  test("preserves explicitly empty reasoning_content on both non-streaming and streaming follow-ups", async () => {
+    const encoder = new TextEncoder();
+
+    const queue = [
+      chatJson(
+        {
+          reasoning_content: "",
+          tool_calls: [
+            { id: "call_e1", type: "function", function: { name: "read_file", arguments: '{"path":"a.ts"}' } },
+          ],
+        },
+        "tool_calls",
+      ),
+      chatJson({ content: "Non-stream done" }, "stop"),
+    ];
+
+    handler = () => queue.shift() as Response;
+
+    const nonStream = await client().start(INPUT).runTools(hooks(), new AbortController().signal);
+
+    expect(nonStream).toEqual({ ok: true, steps: 2, text: "Non-stream done" });
+
+    const nonStreamAssistant = assistantMessages(seen[1]?.body ?? {})[0];
+
+    expect(nonStreamAssistant).toBeDefined();
+    expect(Object.hasOwn(nonStreamAssistant as object, "reasoning_content")).toBe(true);
+    expect(nonStreamAssistant?.reasoning_content).toBe("");
+
+    seen.length = 0;
+
+    const streamStep1 = [
+      sseLine({
+        id: "e1",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "glm-5.4",
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: "assistant",
+              reasoning_content: "",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_e2",
+                  type: "function",
+                  function: { name: "read_file", arguments: '{"path":"a.ts"}' },
+                },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      }),
+      sseLine({
+        id: "e1",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "glm-5.4",
+        choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      }),
+      "data: [DONE]\n\n",
+    ].join("");
+
+    const streamStep2 = [
+      sseLine({
+        id: "e2",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "glm-5.4",
+        choices: [{ index: 0, delta: { content: "Stream done" }, finish_reason: "stop" }],
+      }),
+      "data: [DONE]\n\n",
+    ].join("");
+
+    let streamCall = 0;
+
+    handler = () => {
+      streamCall++;
+
+      return sseResponse([encoder.encode(streamCall === 1 ? streamStep1 : streamStep2)]);
+    };
+
+    const streamed = await client()
+      .start(INPUT)
+      .runTools(
+        hooks(() => {}),
+        new AbortController().signal,
+      );
+
+    expect(streamed).toEqual({ ok: true, steps: 2, text: "Stream done" });
+
+    const streamAssistant = assistantMessages(seen[1]?.body ?? {})[0];
+
+    expect(streamAssistant).toBeDefined();
+    expect(Object.hasOwn(streamAssistant as object, "reasoning_content")).toBe(true);
+    expect(streamAssistant?.reasoning_content).toBe("");
+  });
+
+  test("resumed sessions do not replay foreign provider reasoning parts as Chat reasoning_content", async () => {
+    handler = () => chatJson({ content: "ok" }, "stop");
+
+    const foreignRecord: SessionRecord = {
+      kind: "ai-sdk",
+      state: {
+        stableEnd: 0,
+        messages: [
+          { role: "user", content: "user text" },
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "reasoning",
+                text: "anthropic internal thinking",
+                providerOptions: { anthropic: { signature: "sig-1" } },
+              },
+              { type: "text", text: "earlier reply" },
+            ],
+          },
+        ],
+      },
+    };
+
+    const resumed = client().start({ ...INPUT, record: foreignRecord });
+    const reply = await resumed.reply?.("continue", new AbortController().signal);
+
+    expect(reply).toMatchObject({ ok: true, text: "ok" });
+    expect(seen).toHaveLength(1);
+
+    const assistant = assistantMessages(seen[0]?.body ?? {})[0];
+
+    expect(assistant).toBeDefined();
+    expect(Object.hasOwn(assistant as object, "reasoning_content")).toBe(false);
+  });
+
+  test("parallel sessions sharing one adapter keep each session's reasoning_content isolated under barrier overlap", async () => {
     handler = async (request) => {
       const messages = request.body.messages as Record<string, unknown>[];
       const tag = String(messages[1]?.content ?? "");
       const assistants = assistantMessages(request.body);
 
       if (assistants.length === 0) {
-        await Bun.sleep(tag === "session-A" ? 30 : 5);
-
         return chatJson(
           {
             reasoning_content: `reason-for-${tag}`,
@@ -288,13 +485,28 @@ describe("openai-compatible chat reasoning preservation", () => {
       return chatJson({ content: `done-${tag}` }, "stop");
     };
 
+    let arrived = 0;
+    let releaseBarrier: (() => void) | undefined;
+
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+
+    const waitAtBarrier = async (): Promise<void> => {
+      arrived++;
+
+      if (arrived === 2) releaseBarrier?.();
+
+      await barrier;
+    };
+
     const shared = client();
     const sessionA = shared.start({ ...INPUT, context: "session-A" });
     const sessionB = shared.start({ ...INPUT, context: "session-B" });
 
     const [outcomeA, outcomeB] = await Promise.all([
-      sessionA.runTools(hooks(), new AbortController().signal),
-      sessionB.runTools(hooks(), new AbortController().signal),
+      sessionA.runTools(hooks(undefined, waitAtBarrier), new AbortController().signal),
+      sessionB.runTools(hooks(undefined, waitAtBarrier), new AbortController().signal),
     ]);
 
     expect(outcomeA).toEqual({ ok: true, steps: 2, text: "done-session-A" });
@@ -310,6 +522,78 @@ describe("openai-compatible chat reasoning preservation", () => {
 
       expect(reasoning).toBe(`reason-for-${tag}`);
     }
+  });
+
+  test("surfaces malformed SSE JSON events instead of silently dropping reasoning", async () => {
+    const encoder = new TextEncoder();
+
+    const fakeFetch: FetchLike = async () =>
+      sseResponse([encoder.encode("data: {malformed-json\n\n"), encoder.encode("data: [DONE]\n\n")]);
+
+    const reasoning = new ChatReasoning(fakeFetch);
+
+    const openai = createOpenAI({
+      apiKey: "test-key",
+      baseURL: "http://fake.local/v1",
+      fetch: reasoning.fetch as typeof fetch,
+    });
+
+    const adapter = new AiSdkAdapter({
+      provider: "openai",
+      modelId: "glm-5.4",
+      model: reasoning.wrap(openai.chat("glm-5.4")),
+      maxRetries: 0,
+    });
+
+    const outcome = await adapter.start(INPUT).runTools(
+      hooks(() => {}),
+      new AbortController().signal,
+    );
+
+    expect(outcome.ok).toBe(false);
+  });
+
+  test("surfaces malformed outbound JSON instead of silently skipping reasoning replay", async () => {
+    const reasoning = new ChatReasoning(async () => chatJson({ content: "ok" }, "stop"));
+
+    const wrapped = reasoning.wrap({
+      specificationVersion: "v3",
+      provider: "openai.chat",
+      modelId: "glm-5.4",
+      supportedUrls: {},
+      doGenerate: async () => {
+        await reasoning.fetch("http://fake.local/v1/chat/completions", { method: "POST", body: "{not-json" });
+
+        return {
+          content: [],
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: 0 },
+          },
+          warnings: [],
+        };
+      },
+      doStream: async () => {
+        throw new Error("not used");
+      },
+    });
+
+    await expect(
+      wrapped.doGenerate({
+        prompt: [
+          { role: "user", content: [{ type: "text", text: "hi" }] },
+          {
+            role: "assistant",
+            content: [
+              { type: "reasoning", text: "thought", providerOptions: { openaiChatReasoning: { present: true } } },
+              { type: "text", text: "ok" },
+            ],
+          },
+          { role: "user", content: [{ type: "text", text: "next" }] },
+        ],
+      }),
+    ).rejects.toThrow();
   });
 
   test("a server that returns no reasoning_content receives no reasoning_content field on assistant messages", async () => {
