@@ -1,5 +1,11 @@
 # @kerpetensh/harness-kit
 
+## 1.3.2
+
+### Patch Changes
+
+- 38b7755: Allow notebook-backed harnesses to drain sequential `write_note` steps after `tool_call_budget` is reached (bounded against refused tool loops and idle loops), preserve drain state across compactions, and log budget-skipped tool calls as `tool call skipped`.
+
 ## 1.3.1
 
 ### Patch Changes

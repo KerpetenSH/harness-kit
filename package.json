@@ -1,6 +1,6 @@
 {
   "name": "@kerpetensh/harness-kit",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "A small IoC framework for LLM harnesses on Bun: capabilities, tools, harnesses, workflows and a CLI as decorator-marked components.",
   "author": "LibirSoft",
   "license": "MIT",
