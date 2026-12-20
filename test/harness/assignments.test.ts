@@ -190,11 +190,12 @@ describe("assignments", () => {
     expect(promptText(mock.calls[3])).toContain('the key \\"first\\" belongs to other work');
   });
 
-  test("the tool call budget holds for each assignment: one that uses it up is cut, and the next starts with a new one", async () => {
+  test("the tool call budget holds for each assignment: one that uses it up drains its notebook, and the next starts with a new budget", async () => {
     const { result, mock } = await assigned(
       [
         { toolCalls: [read("a.ts"), read("b.ts")] },
         { toolCalls: [note("a", 1)] },
+        { text: "done" },
         { toolCalls: [read("c.ts"), note("b", 2)] },
         { text: "done" },
       ],
@@ -202,11 +203,11 @@ describe("assignments", () => {
     );
 
     expect(promptText(mock.calls[1])).toContain("not run: the tool call budget is used up");
-    expect(userTexts(mock.calls[2])).toEqual(["diff", "part 1", "part 2"]);
+    expect(userTexts(mock.calls[3])).toEqual(["diff", "part 1", "part 2"]);
     expect(result).toMatchObject({ value: [{ n: 1 }, { n: 2 }], partialReason: "tool_call_budget", toolCalls: 2 });
 
     expect(result.assignments).toEqual([
-      { partialReason: "tool_call_budget", keys: ["a"], toolCalls: 1, steps: 2 },
+      { partialReason: "tool_call_budget", keys: ["a"], toolCalls: 1, steps: 3 },
       { partialReason: undefined, keys: ["b"], toolCalls: 1, steps: 2 },
     ]);
   });

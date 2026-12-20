@@ -87,24 +87,25 @@ import type {
  * session gets the notebook's three tools beside the harness's own and no answer format, and no closing answer or final
  * call is asked for, so every request of the session differs from the one before only by its new messages. A call of a
  * notebook tool takes nothing from the tool call budget and runs even after the budget is used up. When the tool call
- * budget runs out, the model gets one more step, in which only the notebook's tools run, so that it can write what it
- * has; a time budget that runs out or a model step that fails ends the run at once. A notebook that is full ends the
- * run after the model step that filled it, as a run the model ended: no further model call is made. A reply that ran
- * into the output limit before the model called a tool or finished it counts as a failed step, with the reason
- * `model_error`: with no final call to follow, taking it as the model's own ending would pass off a notebook the model
- * was still writing as complete. The run's `value` is the notes that are in the notebook when it returns, an empty
- * list for an empty notebook: whether they are enough is for the caller to judge, and the run's `partialReason` and
- * `error` say when and why it was cut short.
+ * budget runs out, repository tools are refused and the model enters a drain phase in which only the notebook's tools
+ * run until the model replies without a tool call, attempts another repository tool, hits the drain step cap, or stops
+ * making notebook progress; a time budget that runs out or a model step that fails ends the run at once. A notebook
+ * that is full ends the run after the model step that filled it, as a run the model ended: no further model call is
+ * made. A reply that ran into the output limit before the model called a tool or finished it counts as a failed step,
+ * with the reason `model_error`: with no final call to follow, taking it as the model's own ending would pass off a
+ * notebook the model was still writing as complete. The run's `value` is the notes that are in the notebook when it
+ * returns, an empty list for an empty notebook: whether they are enough is for the caller to judge, and the run's
+ * `partialReason` and `error` say when and why it was cut short.
  *
  * A run with a notebook can be given `assignments` in its options: one session then does several pieces of work, one
  * after the other. The first assignment is sent with the context. An assignment ends when the model replies without a
- * tool call, when its tool call budget is used up, or, when it has a `key`, after the model step that wrote a note
- * under that key; the next one is then sent as a user message. The tool call budget holds for each assignment: one
- * that uses it up is cut as a run without assignments is, with one more step for the notebook, the next assignment
- * starts with the whole budget, and the run's `partialReason` is `tool_call_budget`. A time budget that runs out or a
- * model step that fails ends the run, and the assignments after the open one are never given. The run's `assignments`
- * say for each assignment that was given how it ended, how many tool calls and model steps it took, and which notes
- * were last written while it was open.
+ * tool call, when its tool call budget is used up and its notebook drain finishes, or, when it has a `key`, after the
+ * model step that wrote a note under that key; the next one is then sent as a user message. The tool call budget holds
+ * for each assignment: one that uses it up is cut as a run without assignments is, draining the notebook before moving
+ * on, the next assignment starts with the whole budget, and the run's `partialReason` is `tool_call_budget`. A time
+ * budget that runs out or a model step that fails ends the run, and the assignments after the open one are never given.
+ * The run's `assignments` say for each assignment that was given how it ended, how many tool calls and model steps it
+ * took, and which notes were last written while it was open.
  *
  * With a `contextWindow` in its options a run compacts its session before it is full. After every model step the
  * harness takes the size of the session from the step's token counts and the tool results the step has not seen
@@ -136,6 +137,10 @@ export abstract class HarnessBase<
   Options extends HarnessOptions = HarnessOptions,
 > {
   private static readonly LOGGED_INPUT_CHARS = 200;
+
+  private static readonly MAX_DRAIN_STEPS = 20;
+
+  private static readonly MAX_DRAIN_IDLE_STEPS = 2;
 
   private static readonly CUT_OFF_REPLY = "the model's reply was cut off at its output limit before it ended the run";
 
@@ -720,7 +725,12 @@ export abstract class HarnessBase<
     let thrown: RunFailure | undefined;
     let steps = 0;
     let modelSteps = 0;
-    let lastStep = false;
+    let draining = false;
+    let drainSteps = 0;
+    let drainIdleSteps = 0;
+    let cutStopped = false;
+    let stepNotebookWrote = false;
+    let stepRefusedTool = false;
     let stopped = false;
     let open = 0;
     let compactDue = false;
@@ -805,6 +815,8 @@ export abstract class HarnessBase<
           log.info("notebook call", { harness: this.spec.name, tool: call.name, ok: written.ok });
 
           if (written.ok) {
+            if (call.name === Notebook.WRITE || call.name === Notebook.REMOVE) stepNotebookWrote = true;
+
             const key = this.writtenKey(call, notes);
 
             if (key !== undefined) writtenIn.set(key, open);
@@ -820,6 +832,15 @@ export abstract class HarnessBase<
         const refused: PartialReason | undefined = reason ?? cut ?? take();
 
         if (refused !== undefined) {
+          stepRefusedTool = true;
+
+          log.info("tool call skipped", {
+            harness: this.spec.name,
+            tool: call.name,
+            reason: refused,
+            calls: budget.toolCalls,
+          });
+
           return seen({ id: call.id, name: call.name, output: this.skippedToolCall[refused], isError: true });
         }
 
@@ -902,7 +923,11 @@ export abstract class HarnessBase<
         },
         ...(listen === undefined ? {} : { onText: listen }),
         onRefusedCall: (call, refusal) => {
-          if (notes?.offers(call.name) !== true && reason === undefined && cut === undefined) take();
+          if (notes?.offers(call.name) !== true) {
+            stepRefusedTool = true;
+
+            if (reason === undefined && cut === undefined) take();
+          }
 
           log.warn("tool call refused", { tool: call.name, error: refusal });
         },
@@ -910,7 +935,13 @@ export abstract class HarnessBase<
           log.warn("tool call cut off", { tool: call.name });
         },
         shouldStop: () => {
+          const wroteNote = stepNotebookWrote;
+          const refusedTool = stepRefusedTool;
+
+          stepNotebookWrote = false;
+          stepRefusedTool = false;
           stopped = true;
+          cutStopped = false;
 
           if (halt() !== undefined) return true;
 
@@ -924,14 +955,34 @@ export abstract class HarnessBase<
 
           if (compactDue || overAfterCompaction !== undefined) return true;
 
-          if (cut !== undefined && notes !== undefined && !lastStep) {
-            lastStep = true;
-            stopped = false;
+          if (cut !== undefined && notes !== undefined) {
+            if (!draining) {
+              draining = true;
+              drainSteps = 0;
+              drainIdleSteps = 0;
+              stopped = false;
 
-            return false;
+              return false;
+            }
+
+            drainSteps++;
+
+            if (!refusedTool && drainSteps < HarnessBase.MAX_DRAIN_STEPS) {
+              drainIdleSteps = wroteNote ? 0 : drainIdleSteps + 1;
+
+              if (drainIdleSteps < HarnessBase.MAX_DRAIN_IDLE_STEPS) {
+                stopped = false;
+
+                return false;
+              }
+            }
           }
 
-          if (cut !== undefined) return true;
+          if (cut !== undefined) {
+            cutStopped = true;
+
+            return true;
+          }
 
           stopped = false;
 
@@ -986,6 +1037,9 @@ export abstract class HarnessBase<
         let tools: ToolPhaseOutcome;
 
         stopped = false;
+        cutStopped = false;
+        stepNotebookWrote = false;
+        stepRefusedTool = false;
         failedStepUsage = undefined;
 
         try {
@@ -1031,8 +1085,7 @@ export abstract class HarnessBase<
         if (reason !== undefined || notes?.full === true) break;
 
         const assignment = assignments[open];
-        const cutEnded = cut !== undefined && (notes === undefined || lastStep);
-        const over = !refused && (!stopped || cutEnded || this.answered(assignment, notes));
+        const over = !refused && (!stopped || cutStopped || this.answered(assignment, notes));
         const next = over ? assignments[open + 1] : undefined;
 
         if (over) {
@@ -1101,7 +1154,11 @@ export abstract class HarnessBase<
           compacted = true;
           recovering = refused;
 
-          if (!over && cut !== undefined && notes !== undefined && !lastStep) lastStep = true;
+          if (!over && cut !== undefined && notes !== undefined && !draining) {
+            draining = true;
+            drainSteps = 0;
+            drainIdleSteps = 0;
+          }
 
           log.info("session compacted", {
             harness: this.spec.name,
@@ -1121,7 +1178,12 @@ export abstract class HarnessBase<
           open++;
           log.open = assignments[open]?.log;
           cut = undefined;
-          lastStep = false;
+          draining = false;
+          drainSteps = 0;
+          drainIdleSteps = 0;
+          cutStopped = false;
+          stepNotebookWrote = false;
+          stepRefusedTool = false;
           budget.renew();
           opened = { toolCalls: budget.toolCalls, steps };
         }

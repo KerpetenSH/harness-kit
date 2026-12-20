@@ -787,8 +787,8 @@ describe("notebook", () => {
     ]);
   });
 
-  test("the notebook tools take nothing from the tool call budget, and when it runs out the model gets one more step in which only they run", async () => {
-    const { result, notebook, mock } = await noted(
+  test("the notebook tools take nothing from the tool call budget, and calling a refused tool during drain stops the run while keeping notes written in that step", async () => {
+    const { result, notebook, mock, lines } = await noted(
       [
         { toolCalls: [read("a"), read("b"), note("first", 1)] },
         { toolCalls: [read("c"), note("second", 2)] },
@@ -801,6 +801,65 @@ describe("notebook", () => {
     expect(notebook.values()).toEqual([{ n: 1 }, { n: 2 }]);
     expect(mock.calls.length).toBe(2);
     expect(promptText(mock.calls[1])).toContain("not run: the tool call budget is used up");
+
+    expect(lines.filter((line) => line.message === "tool call skipped")).toEqual([
+      {
+        level: "info",
+        message: "tool call skipped",
+        fields: { harness: "test", tool: "read_file", reason: "tool_call_budget", calls: 1 },
+      },
+      {
+        level: "info",
+        message: "tool call skipped",
+        fields: { harness: "test", tool: "read_file", reason: "tool_call_budget", calls: 1 },
+      },
+    ]);
+  });
+
+  test("when the tool call budget runs out, sequential write_note steps drain until the model ends with a reply", async () => {
+    const { result, notebook, mock } = await noted(
+      [
+        { toolCalls: [read("a"), read("b")] },
+        { toolCalls: [note("first", 1)] },
+        { toolCalls: [note("second", 2)] },
+        { toolCalls: [note("third", 3)] },
+        { text: "Done" },
+      ],
+      { maxToolCalls: 1 },
+    );
+
+    expect(result).toMatchObject({ partialReason: "tool_call_budget", toolCalls: 1, steps: 5 });
+    expect(notebook.values()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    expect(mock.calls.length).toBe(5);
+  });
+
+  test("during notebook drain, a failed write_note gets a retry while repeated idle notebook calls stop cleanly", async () => {
+    const recovered = await noted(
+      [
+        { toolCalls: [read("a"), read("b")] },
+        { toolCalls: [{ name: Notebook.WRITE, input: { key: "bad", value: { n: "nope" } } }] },
+        { toolCalls: [note("fixed", 7)] },
+        { text: "Done" },
+      ],
+      { maxToolCalls: 1 },
+    );
+
+    expect(recovered.result).toMatchObject({ partialReason: "tool_call_budget", toolCalls: 1, steps: 4 });
+    expect(recovered.notebook.values()).toEqual([{ n: 7 }]);
+
+    const idle = await noted(
+      [
+        { toolCalls: [read("a"), read("b")] },
+        { toolCalls: [{ name: Notebook.LIST, input: {} }] },
+        { toolCalls: [{ name: Notebook.LIST, input: {} }] },
+        { toolCalls: [note("never", 9)] },
+      ],
+      { maxToolCalls: 1 },
+    );
+
+    expect(idle.result).toMatchObject({ partialReason: "tool_call_budget", toolCalls: 1, steps: 3 });
+    expect(idle.notebook.values()).toEqual([]);
+    expect(idle.mock.calls.length).toBe(3);
   });
 
   test("a time budget that runs out ends the run at once, and the notes written so far are kept", async () => {
