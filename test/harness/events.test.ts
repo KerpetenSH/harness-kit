@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { HarnessEvents } from "../../src/index.ts";
+import { type Assignment, type HarnessEvents, Notebook } from "../../src/index.ts";
 import { capturingLogger, limits, log, mockClient, noRun } from "../harness-kit-utils.ts";
+import { addInput } from "../schemas/fake-schema.ts";
 import { ChatTestHarness } from "./ChatTestHarness.ts";
 import { TestHarness } from "./TestHarness.ts";
 
@@ -100,6 +101,77 @@ describe("the events of a run", () => {
     await expect(thrown({ onToolEnd: fail })).rejects.toBe(broken);
     await expect(thrown({ onStep: fail })).rejects.toBe(broken);
     await expect(thrown({ onText: fail })).rejects.toBe(broken);
+  });
+});
+
+describe("the assignments of a run", () => {
+  const note = (key: string) => ({ name: "write_note", input: { key, value: { n: 1 } } });
+
+  const script = [
+    { toolCalls: [read("a.ts"), note("one")] },
+    { toolCalls: [read("b.ts")] },
+    { toolCalls: [note("two")] },
+  ];
+
+  const assignments: readonly Assignment[] = [
+    { text: "first", key: "one", log: { finding: 1 } },
+    { text: "second", key: "two", log: { finding: 2 }, fresh: true },
+  ];
+
+  const work = (events: HarnessEvents, mock = mockClient(script)) =>
+    new TestHarness().runWithNotes(
+      "request",
+      { ...options(mock, events), assignments },
+      new Notebook({ entry: addInput, holds: "one number" }),
+    );
+
+  test("each is told once when it opens, before the steps and tool calls that belong to it", async () => {
+    const seen: string[] = [];
+
+    await work({
+      onAssignment: (assignment, index) => seen.push(`open:${index}:${assignment.log?.finding}`),
+      onToolStart: (call) => seen.push(call.name),
+      onStep: () => seen.push("step"),
+    });
+
+    expect(seen).toEqual([
+      "open:0:1",
+      "read_file",
+      "write_note",
+      "step",
+      "open:1:2",
+      "read_file",
+      "step",
+      "write_note",
+      "step",
+    ]);
+  });
+
+  test("a listener that throws ends the run before another model call is made", async () => {
+    const broken = new Error("the screen is gone");
+    const mock = mockClient(script);
+
+    const failing = work(
+      {
+        onAssignment: (_assignment, index) => {
+          if (index === 1) throw broken;
+        },
+      },
+      mock,
+    );
+
+    await expect(failing).rejects.toBe(broken);
+
+    expect(mock.calls.length).toBe(1);
+  });
+
+  test("a run without assignments tells none", async () => {
+    const seen: number[] = [];
+    const events: HarnessEvents = { onAssignment: (_assignment, index) => seen.push(index) };
+
+    await new ChatTestHarness().runText("demo", options(mockClient([{ text: "done" }]), events));
+
+    expect(seen).toEqual([]);
   });
 });
 

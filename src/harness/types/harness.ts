@@ -120,6 +120,11 @@ export interface HarnessEvents {
   onToolEnd?(call: LlmToolCall, result: LlmToolResult): void;
   /** A model step that ended, with its token counts. */
   onStep?(usage: CallUsage): void;
+  /**
+   * The assignment at `index` of the run's `assignments` opens, before the first model step on it; the one before it
+   * has ended. Every step and tool call until the next one opens belongs to it.
+   */
+  onAssignment?(assignment: Assignment, index: number): void;
 }
 
 /** The options of a harness run that belong to one turn of a conversation. */
