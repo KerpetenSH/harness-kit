@@ -1,5 +1,11 @@
 # @kerpetensh/harness-kit
 
+## 1.4.0
+
+### Minor Changes
+
+- 95060c3: `HarnessEvents` has a new `onAssignment(assignment, index)`: a run with assignments tells its listeners when each one opens, before the first model step on it, so a listener knows which piece of work every following step and tool call belongs to.
+
 ## 1.3.2
 
 ### Patch Changes
