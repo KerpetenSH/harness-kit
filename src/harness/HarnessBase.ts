@@ -768,6 +768,19 @@ export abstract class HarnessBase<
     };
 
     const events = new EventListeners(options.events, this.spec.name, log);
+
+    const opens = (index: number): void => {
+      const assignment = turn === undefined ? assignments[index] : undefined;
+
+      if (assignment === undefined) return;
+
+      tell(() => events.assignment(assignment, index));
+
+      const halted = halt();
+
+      if (halted !== undefined) throw halted.error;
+    };
+
     const listen = events.streams ? (delta: string): void => tell(() => events.text(delta)) : undefined;
     const deadline = until(limits.stepDeadline);
 
@@ -1033,6 +1046,8 @@ export abstract class HarnessBase<
         },
       };
 
+      opens(open);
+
       for (;;) {
         let tools: ToolPhaseOutcome;
 
@@ -1186,6 +1201,7 @@ export abstract class HarnessBase<
           stepRefusedTool = false;
           budget.renew();
           opened = { toolCalls: budget.toolCalls, steps };
+          opens(open);
         }
       }
     }

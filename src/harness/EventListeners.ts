@@ -1,7 +1,7 @@
 import { errorMessage } from "../harness-kit-utils.ts";
 import type { CallUsage, LlmToolCall, LlmToolResult } from "../llm/types/llm.ts";
 import type { RunFailure } from "../run/types/run.ts";
-import type { HarnessEvents, HarnessLogger } from "./types/harness.ts";
+import type { Assignment, HarnessEvents, HarnessLogger } from "./types/harness.ts";
 
 /**
  * The event listeners of one harness run, told every event in the order given. One that throws ends the run, unless
@@ -47,6 +47,10 @@ export class EventListeners {
 
   public step(usage: CallUsage): void {
     this.tell("onStep", (listener) => listener.onStep?.(usage));
+  }
+
+  public assignment(assignment: Assignment, index: number): void {
+    this.tell("onAssignment", (listener) => listener.onAssignment?.(assignment, index));
   }
 
   private tell(event: string, call: (listener: HarnessEvents) => unknown): void {
